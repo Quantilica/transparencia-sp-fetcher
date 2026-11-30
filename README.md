@@ -66,7 +66,7 @@ quantilica transparencia-sp check
 quantilica transparencia-sp sync -o /data/transparencia-sp
 
 # Converter acervo bruto para o Universal Hive Parquet Lake
-quantilica transparencia-sp convert /data/transparencia-sp /data/lake
+quantilica transparencia-sp convert -i /data/transparencia-sp --lake /data/lake
 ```
 
 ## Documentação dos dados
