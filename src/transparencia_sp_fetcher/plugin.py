@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,13 @@ def path_builder(
     """Build local storage path for a dataset entry."""
     return DataRepository(output_dir).path_for_entry(entry, last_modified=last_modified)
 
+
+# Compatível com quantilica-cli==0.30.2 no PyPI até o release de probe_use_range.
+_PROBE_KWARGS: dict[str, Any] = (
+    {"probe_use_range": False}
+    if "probe_use_range" in inspect.signature(FetcherApp.__init__).parameters
+    else {}
+)
 
 fetcher = FetcherApp(
     name="transparencia-sp",
@@ -47,6 +55,7 @@ fetcher = FetcherApp(
     path_builder=path_builder,
     default_output=Path("/data/transparencia-sp"),
     freshness_policy=FreshnessPolicy.HEAD_FALLBACK_GET,
+    **_PROBE_KWARGS,
 )
 
 
