@@ -29,5 +29,6 @@ jobs:
       python-versions: '["3.12","3.13","3.14"]'
       python-versions-quick: '["3.12","3.13"]'
       extras: "analysis rar"
+      pyright: blocking
       apt-packages: "libarchive13t64"
       apt-packages-fallback: "libarchive13"
