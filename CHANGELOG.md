@@ -5,6 +5,18 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.3.1] - 2026-12-01
+
+### Corrigido
+
+- A sondagem de frescor do `check` deixa de enviar `Range` (`probe_use_range=False`): na fonte, o `Last-Modified` de uma resposta parcial difere do da resposta completa, o que gerava datas divergentes entre o plano e o download. Com `quantilica-cli` anterior à 0.31.0 o parâmetro é omitido e nada muda.
+
+## [0.3.1] - 2026-12-01
+
+### Corrigido
+
+- A sondagem de frescor do `check` deixa de enviar `Range` (`probe_use_range=False`): na fonte, o `Last-Modified` de uma resposta parcial difere do da resposta completa, o que gerava datas divergentes entre o plano e o download. Com `quantilica-cli` anterior à 0.31.0 o parâmetro é omitido e nada muda.
+
 ## [0.3.0] - 2026-11-28
 
 ### Corrigido
