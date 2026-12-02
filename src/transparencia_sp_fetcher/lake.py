@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unicodedata
 import zipfile
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -223,7 +223,9 @@ def _member_names(path: Path, kind: str) -> list[str | None]:
     return [None] if path.suffix.lower() in _MEMBER_SUFFIXES else []
 
 
-def _member_chunks(path: Path, kind: str, name: str | None) -> Iterator[bytes]:
+def _member_chunks(
+    path: Path, kind: str, name: str | None
+) -> Generator[bytes, None, None]:
     """Bytes do membro em blocos (streaming: nunca o membro inteiro em memória)."""
     if kind == "zip":
         with zipfile.ZipFile(path) as zf, zf.open(name or "") as fh:
