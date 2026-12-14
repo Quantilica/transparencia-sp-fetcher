@@ -19,4 +19,4 @@ O fetcher guarda cada versão baixada com a data de coleta no nome (`<arquivo>@A
 
 ## Quebras que valem para o conjunto
 
-O layout e os nomes das colunas mudaram várias vezes na fonte. O lake grava as mesmas 20 colunas em todo arquivo, com os mesmos nomes; onde a era não publica uma coluna, ela vem nula. As eras, a equivalência entre os cabeçalhos e o dicionário de variáveis estão na página do [remuneracao](datasets/remuneracao.md).
+O layout e os nomes das colunas mudaram várias vezes na fonte. O lake grava as mesmas 21 colunas em todo arquivo, com os mesmos nomes; onde a era não publica uma coluna, ela vem nula. As eras, a equivalência entre os cabeçalhos e o dicionário de variáveis estão na página do [remuneracao](datasets/remuneracao.md).

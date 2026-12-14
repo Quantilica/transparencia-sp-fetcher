@@ -1,7 +1,7 @@
 {
   "fonte": "transparencia-sp",
   "dataset": "remuneracao",
-  "gerado_em": "2026-12-14T22:51:53+00:00",
+  "gerado_em": "2026-12-14T23:25:56+00:00",
   "particoes": [
     "ano",
     "mes"
@@ -112,6 +112,14 @@
       "periodo_fim": "2026-11"
     },
     {
+      "nome": "remuneracao_do_mes_com_abono_e_redutor",
+      "tipos": [
+        "double"
+      ],
+      "periodo_inicio": "2012-06",
+      "periodo_fim": "2026-11"
+    },
+    {
       "nome": "ferias_e_13o_salario",
       "tipos": [
         "double"
@@ -168,5 +176,5 @@
       "periodo_fim": "2026-11"
     }
   ],
-  "arquivos": 15
+  "arquivos": 10
 }
