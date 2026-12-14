@@ -953,9 +953,11 @@ class TransparenciaSpLakeConverter:
 
             members, repetidos = _membros_distintos(raw_file, kind, members)
             for aviso, difere in repetidos:
-                logger.info("transparencia-sp: %s", aviso)
                 if difere:
+                    logger.warning("transparencia-sp: %s", aviso)
                     res.warnings.append(aviso)
+                else:
+                    logger.info("transparencia-sp: %s", aviso)
 
             # Todas as saídas do arquivo, antes da primeira gravação. Um membro que
             # falha fica na lista e nunca é gravado: o arquivo é reaberto a cada
