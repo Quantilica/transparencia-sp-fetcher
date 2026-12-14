@@ -68,8 +68,9 @@ def test_rar_multimembro_streaming_chave_composta(tmp_path: Path) -> None:
     df = pl.read_parquet(list((ds / "ano=2013" / "mes=2").glob("*.parquet")))
     assert df.height == 4
     assert "JOÃO DA SILVA" in df["nome"].to_list()  # latin-1 estrito, sem U+FFFD
-    assert df["totmes_final"][0] == 1400.50
-    assert df["totliq_final"][1] == 2800.00
+    assert df["remuneracao_do_mes"][0] == 1400.50
+    assert df["total_bruto"][0] == 1600.00
+    assert df["total_liquido_r"][1] == 2800.00
     # reconversão: nada novo, os dois membros contam como já convertidos
     res2 = converter.convert(raw.parent, lk)
     assert (res2.converted, res2.skipped, res2.errors) == (0, 2, [])
@@ -282,7 +283,7 @@ def test_rar_via_7zip_converte_ate_parquet(
     df = pl.read_parquet(list((ds / "ano=2012" / "mes=6").glob("*.parquet")))
     assert df.height == 4
     assert "JOÃO DA SILVA" in df["nome"].to_list()
-    assert df["totmes_final"][0] == 1400.50
+    assert df["remuneracao_do_mes"][0] == 1400.50
     listing, *extractions = fake.calls
     assert listing[1:5] == ["l", "-slt", "-ba", "-sccUTF-8"]
     # cada membro é aberto duas vezes: a conferência de "só cabeçalho", que

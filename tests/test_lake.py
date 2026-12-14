@@ -133,12 +133,12 @@ _CABECALHO = (
     "DATA DE NOMEAÇÃO NO CARGO"
 )
 _ATIVO = (
-    "A UCENA ROSA REGINALDO SILVA  ;ESTAGIARIO;FUND.PE.ANCHIETA;1.400,00;0,00;0,00;"
+    "ANA FICTICIA DE TESTE  ;ESTAGIARIO;FUNDACAO EXEMPLO;1.400,00;0,00;0,00;"
     "0,00;0,00;0,00;1.400,00;ATIVOS;EM EXERCICIO NORMAL DE TRABALHO;BOLSISTA;00;;;;"
     "16/06/2025"
 )
 _PENSIONISTA = (
-    "AARON GABRIEL MIRANDA         ;BENEFICIARIO DE SERVIDOR;SPPREV;2.606,25;0,00;"
+    "BRUNO FICTICIO DE TESTE       ;BENEFICIARIO DE SERVIDOR;PREVIDENCIA EXEMPLO;2.606,25;0,00;"
     "0,00;0,00;0,00;0,00;2.606,25;PENSIONISTA;;;00;;;07/08/2008;07/02/2009"
 )
 
@@ -160,30 +160,13 @@ def test_csv_sem_cabecalho_usa_nomes_atuais_e_nao_perde_linha(tmp_path: Path) ->
     res, ds = _convert_zip(tmp_path, "RemuneracaoPensionistas.csv", texto)
     assert res.errors == [], res.errors
     df = pl.read_parquet(next((ds / "ano=2026" / "mes=5").glob("*.parquet")))
-    assert df.columns[:18] == [
-        "nome",
-        "cargo",
-        "orgao",
-        "remuneracao",
-        "ferias_13o",
-        "pagamentos_eventuais",
-        "licenca_premio",
-        "abono_permanencia",
-        "redutor",
-        "rendimento_liquido",
-        "grupo",
-        "situacao_funcional",
-        "regime_de_contratacao",
-        "jornada_de_trabalho",
-        "referencia",
-        "grau",
-        "data_de_ingresso",
-        "data_de_nomeacao_no_cargo",
-    ]
+    # nomes canônicos de todas as eras, e não os do cabeçalho de 2025-07
+    assert df.columns[:4] == ["nome", "cpf", "cargo", "orgao"]
+    assert "remuneracao" not in df.columns and "rendimento_liquido" not in df.columns
     assert all(c.strip() and "duplicated" not in c for c in df.columns)
     assert df.height == 4  # a primeira linha é registro, não cabeçalho
-    assert df["nome"][0] == "A UCENA ROSA REGINALDO SILVA  "
-    assert df["rendimento_liquido"].to_list() == [1400.0, 1400.0, 2606.25, 2606.25]
+    assert df["nome"][0] == "ANA FICTICIA DE TESTE"  # sem o preenchimento à direita
+    assert df["total_liquido_r"].to_list() == [1400.0, 1400.0, 2606.25, 2606.25]
 
 
 def test_csv_com_cabecalho_nao_muda(tmp_path: Path) -> None:
@@ -193,8 +176,9 @@ def test_csv_com_cabecalho_nao_muda(tmp_path: Path) -> None:
     assert res.errors == [], res.errors
     df = pl.read_parquet(next((ds / "ano=2026" / "mes=5").glob("*.parquet")))
     assert df.height == 2
-    assert df.columns[:3] == ["nome", "cargo", "orgao"]
-    assert df.columns[4] == "ferias_13o"
+    assert df.columns[:4] == ["nome", "cpf", "cargo", "orgao"]
+    assert df["ferias_e_13o_salario"].to_list() == [0.0, 0.0]
+    assert df["regime_de_contratacao"].to_list() == ["BOLSISTA", None]
 
 
 def test_csv_sem_cabecalho_de_outra_largura_da_erro(tmp_path: Path) -> None:

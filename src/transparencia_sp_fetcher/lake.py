@@ -14,11 +14,13 @@ import unicodedata
 import zipfile
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 try:
     import polars as pl
     from quantilica.analytics.lake import ConvertResult, LakeWriter, output_id
+    from quantilica.analytics.schema import EraSchemaResolver
     from quantilica.core.lake import (
         DatasetDescriptor,
         Planned,
@@ -37,6 +39,20 @@ logger = logging.getLogger(__name__)
 
 SOURCE_ID = "transparencia-sp"
 DATASETS = ["remuneracao"]
+
+#: Revisão do que o conversor grava, por dataset: sobe quando a mudança não toca o
+#: bruto, só o nome ou o tipo das colunas (ou o que vira saída). O ``LakeWriter``
+#: grava a revisão em cada Parquet e, com ``if_converter_older``, reconverte sozinho
+#: no build seguinte o que foi gravado com revisão menor (ausente vale 0), sem
+#: ``--force``. Dataset fora do mapa não declara revisão e nada muda para ele.
+#:
+#: 1: colunas harmonizadas entre as eras da fonte (esquema canônico, ``ESQUEMA``),
+#: texto sem espaços nas pontas e membro ``.txt`` repetido do ``.csv`` não lido.
+#: Mudar de novo nome, tipo ou conjunto de colunas pede subir o valor aqui.
+#:
+#: Atenção: ``remuneracao`` tem cerca de 1 milhão de linhas por mês e 14 anos de
+#: série; subir a revisão reconverte tudo no build seguinte, sem interruptor.
+REVISAO_DO_CONVERSOR: dict[str, int] = {"remuneracao": 1}
 
 
 def _norm_col(col_name: str) -> str:
@@ -433,11 +449,121 @@ def _headerless_columns(csv_path: Path) -> list[str] | None:
     return [_norm_col(c) for c in CABECALHO_ATUAL]
 
 
-def _member_frame(csv_path: Path, partitions: dict[str, int]) -> pl.LazyFrame | None:
+#: Esquema canônico do dataset: as colunas que o conjunto das eras da fonte reúne,
+#: com os nomes da era mais longa (2016-08 a 2025-06 e arquivo corrente). Todo
+#: Parquet sai com todas elas, na ordem abaixo, e com ``null`` tipado no que a era
+#: do arquivo não publica. Texto fica texto; só valor em reais é ``Float64``.
+ESQUEMA: dict[str, Any] = {
+    "nome": pl.String,
+    "cpf": pl.String,
+    "cargo": pl.String,
+    "orgao": pl.String,
+    "grupo": pl.String,
+    "situacao_funcional": pl.String,
+    "regime_de_contratacao": pl.String,
+    "jornada_de_trabalho": pl.String,
+    "referencia": pl.String,
+    "grau": pl.String,
+    "data_de_ingresso": pl.String,
+    "data_de_nomeacao_no_cargo": pl.String,
+    "remuneracao_do_mes": pl.Float64,
+    "ferias_e_13o_salario": pl.Float64,
+    "pagamentos_eventuais": pl.Float64,
+    "licenca_premio_indenizada": pl.Float64,
+    "abono_permanencia_outras_indenizacoes": pl.Float64,
+    "redutor_salarial": pl.Float64,
+    "total_bruto": pl.Float64,
+    "total_liquido_r": pl.Float64,
+}
+
+#: Eras de cabeçalho da fonte: ``{coluna normalizada do arquivo: coluna do
+#: esquema}``. A era de um arquivo é a que casa com mais colunas dele (as eras não
+#: dividem coluna, salvo ``totliq_final``, que tem o mesmo destino nas duas); o
+#: arquivo que já usa os nomes canônicos (2016-08 a 2025-06) não precisa de era.
+#: A equivalência é por nome e por continuidade dos valores entre meses vizinhos
+#: (a fonte não publica tabela de equivalência): ``totmes_final`` de 2016-05 tem
+#: média de R$ 4.133 e ``tot_remun`` de 2016-06, de R$ 4.200.
+ERAS: dict[str, dict[str, str]] = {
+    # 2012-06 a 2012-09 (RAR): seis colunas
+    "2012-totais": {
+        "totdomes": "remuneracao_do_mes",
+        "totbruto": "total_bruto",
+        "totliq": "total_liquido_r",
+    },
+    # 2012-10 a 2016-05 (RAR): os mesmos três totais com sufixo ``_final``
+    "2012-totais-final": {
+        "totmes_final": "remuneracao_do_mes",
+        "totbru_final": "total_bruto",
+        "totliq_final": "total_liquido_r",
+    },
+    # 2016-06 e 2016-07 (RAR): parcelas em cabeçalho abreviado, sem total bruto
+    "2016-parcelas": {
+        "tot_remun": "remuneracao_do_mes",
+        "tot_feria13": "ferias_e_13o_salario",
+        "tot_pgeven": "pagamentos_eventuais",
+        "tot_lic_pre": "licenca_premio_indenizada",
+        "tot_ab_perm": "abono_permanencia_outras_indenizacoes",
+        "tot_redutor": "redutor_salarial",
+        "totliq_final": "total_liquido_r",
+    },
+    # 2019-10 a 2021-02 (RAR): a coluna ``SITUAÇÃO`` traz ATIVOS, APOSENTADOS e
+    # PENSIONISTAS, os valores que ``GRUPO`` passa a trazer depois
+    "2019-situacao": {"situacao": "grupo"},
+    # 2025-07 em diante (ZIP): cabeçalhos renomeados
+    "2025-cabecalho-novo": {
+        "remuneracao": "remuneracao_do_mes",
+        "ferias_13o": "ferias_e_13o_salario",
+        "licenca_premio": "licenca_premio_indenizada",
+        "abono_permanencia": "abono_permanencia_outras_indenizacoes",
+        "redutor": "redutor_salarial",
+        "rendimento_liquido": "total_liquido_r",
+    },
+    # Arquivo corrente: cabeçalhos próprios. ``SITUAÇÃO DE DESLIGAMENTO`` tem os
+    # mesmos valores e a mesma distribuição de ``SITUAÇÃO FUNCIONAL``.
+    "corrente": {
+        "situacao_de_desligamento": "situacao_funcional",
+        "jornada": "jornada_de_trabalho",
+        "ingresso": "data_de_ingresso",
+        "nomeacao": "data_de_nomeacao_no_cargo",
+    },
+}
+
+
+def _era_do_arquivo(colunas: Iterable[str]) -> dict[str, str]:
+    """Mapeamento da era que casa com mais colunas do arquivo (vazio se nenhuma).
+
+    Um destino que o arquivo já tem como coluna não é sobrescrito: a coluna de
+    origem fica como está (e sai como coluna extra), em vez de colidir.
+    """
+    cols = set(colunas)
+    melhor: dict[str, str] = {}
+    acertos = 0
+    for mapa in ERAS.values():
+        n = sum(1 for origem in mapa if origem in cols)
+        if n > acertos:
+            melhor, acertos = mapa, n
+    return {o: d for o, d in melhor.items() if o in cols and d not in cols}
+
+
+def _extra_dtype(nome: str) -> Any:
+    """Tipo de uma coluna que nenhuma era conhece: valor em reais ou texto."""
+    return pl.Float64 if _is_monetary(nome) else pl.String
+
+
+def _member_frame(
+    csv_path: Path,
+    partitions: dict[str, int],
+    perdas: dict[str, int] | None = None,
+) -> pl.LazyFrame | None:
     """Plano lazy (streaming) de um membro, ou ``None`` se só tiver cabeçalho.
 
-    Tudo é lido como texto; só as colunas monetárias viram ``Float64`` (``1.400,50``).
-    Sem linha de cabeçalho, a primeira linha é dado e os nomes são os atuais.
+    Tudo é lido como texto, sem espaços nas pontas (texto em branco vira nulo).
+    As colunas da era do arquivo são levadas ao esquema canônico (``ESQUEMA``) pelo
+    ``EraSchemaResolver``, que também completa com ``null`` tipado o que a era não
+    publica e converte os valores em reais (``1.400,50``) para ``Float64``. Um valor
+    que não converte vira nulo e é somado em ``perdas`` (por coluna). Colunas que
+    nenhuma era conhece seguem com o nome normalizado (nada se descarta). Sem linha
+    de cabeçalho, a primeira linha é dado e os nomes são os atuais.
     """
     sem_cabecalho = _headerless_columns(csv_path)
     if sem_cabecalho is None:
@@ -455,14 +581,49 @@ def _member_frame(csv_path: Path, partitions: dict[str, int]) -> pl.LazyFrame | 
         )
     names = {c: _norm_col(c) for c in lf.collect_schema().names()}
     lf = lf.rename(names)
-    for col in (n for n in names.values() if _is_monetary(n)):
-        lf = lf.with_columns(
-            pl.col(col)
-            .str.replace_all(r"\.", "")
-            .str.replace(",", ".", literal=True)
-            .cast(pl.Float64, strict=False)
-            .alias(col)
+    colunas = list(names.values())
+
+    mapa = _era_do_arquivo(colunas)
+    destinos = {c: mapa.get(c, c) for c in colunas}
+    extras = {d: _extra_dtype(d) for d in destinos.values() if d not in ESQUEMA}
+    resolver = EraSchemaResolver({**ESQUEMA, **extras}, eras={"arquivo": mapa})
+    reais = {c for c, d in destinos.items() if resolver.schema[d] == pl.Float64}
+
+    exprs: list[pl.Expr] = []
+    for col in colunas:
+        txt = pl.col(col).str.strip_chars()
+        if col in reais:
+            # milhar com ponto e decimal com vírgula; o resolver faz o cast
+            txt = txt.str.replace_all(r"\.", "").str.replace(",", ".", literal=True)
+        exprs.append(
+            pl.when(txt.str.len_chars() == 0).then(None).otherwise(txt).alias(col)
         )
+    lf = lf.with_columns(exprs)
+
+    def harmonizar(df: pl.DataFrame) -> pl.DataFrame:
+        out = resolver.resolve(df, "arquivo")
+        ordem = [*ESQUEMA, *(c for c in out.columns if c not in ESQUEMA)]
+        return out.select(ordem)
+
+    schema = harmonizar(lf.head(0).collect()).schema
+
+    def por_lote(df: pl.DataFrame) -> pl.DataFrame:
+        out = harmonizar(df)
+        if perdas is not None:
+            for coluna, n in resolver.cast_failures.items():
+                perdas[coluna] = perdas.get(coluna, 0) + n
+        return out
+
+    # Sem pushdown: o resolver renomeia e cria colunas, e o otimizador (polars 1.x)
+    # poda da entrada as que não aparecem pelo nome no esquema de saída.
+    lf = lf.map_batches(
+        por_lote,
+        schema=schema,
+        streamable=True,
+        predicate_pushdown=False,
+        projection_pushdown=False,
+        slice_pushdown=False,
+    )
     return lf.with_columns(
         pl.lit(partitions["ano"]).cast(pl.Int32).alias("ano"),
         pl.lit(partitions["mes"]).cast(pl.Int32).alias("mes"),
@@ -476,18 +637,32 @@ def _write_member(
     partitions: dict[str, int],
     key: str,
     origin_outputs: list[str] | None = None,
+    avisos: list[str] | None = None,
+    label: str | None = None,
 ):
-    """Escreve um membro; ``None`` se ele só tiver cabeçalho."""
-    lf = _member_frame(csv_path, partitions)
+    """Escreve um membro; ``None`` se ele só tiver cabeçalho.
+
+    Valor em reais que não converte vira nulo; a contagem por coluna vai para
+    ``avisos`` (e não passa em silêncio).
+    """
+    perdas: dict[str, int] = {}
+    lf = _member_frame(csv_path, partitions, perdas)
     if lf is None:
         return None
-    return writer.write_polars(
+    written = writer.write_polars(
         lf,
         src=raw_file,
         partitions=partitions,
         file_key_name=key,
         origin_outputs=origin_outputs,
     )
+    if perdas and avisos is not None:
+        detalhe = ", ".join(f"{c}: {n}" for c, n in sorted(perdas.items()))
+        avisos.append(
+            f"{label or raw_file.name} em {raw_file.name}: valor que não é número "
+            f"ficou nulo ({detalhe})"
+        )
+    return written
 
 
 #: Um membro só com cabeçalho é pequeno; acima disso nem se confere.
@@ -532,6 +707,79 @@ def _arquivos_brutos(input_path: Path) -> list[Path]:
         for f in sorted(input_path.rglob("*"))
         if f.is_file() and not f.name.endswith((".manifest.json", ".tmp"))
     ]
+
+
+def _novo_writer(
+    dataset_dir: Path,
+    descriptor: DatasetDescriptor,
+    dataset: str,
+    *,
+    force: bool = False,
+) -> LakeWriter:
+    """``LakeWriter`` do dataset, com a revisão do conversor dele (se houver)."""
+    return LakeWriter(
+        dataset_dir,
+        descriptor,
+        force=force,
+        converter_revision=REVISAO_DO_CONVERSOR.get(dataset),
+        if_converter_older=True,
+    )
+
+
+#: Formato que vale quando o contêiner traz o mesmo arquivo em mais de um.
+_PREFERENCIA_DE_MEMBRO = (".csv", ".txt")
+
+
+def _crc_do_membro(path: Path, kind: str, name: str) -> int | None:
+    """CRC-32 que o ZIP guarda do membro (sem ler o conteúdo); ``None`` fora do ZIP."""
+    if kind != "zip":
+        return None
+    with zipfile.ZipFile(path) as zf:
+        return zf.getinfo(name).CRC
+
+
+def _membros_distintos(
+    path: Path, kind: str, names: list[str | None]
+) -> tuple[list[str | None], list[tuple[str, bool]]]:
+    """Tira do contêiner o membro que repete outro com outra extensão.
+
+    O portal grava ``Remuneracao.csv`` e ``Remuneracao.txt`` no mesmo ZIP (idênticos
+    byte a byte, ou, em 2026-05, o ``.txt`` com um cabeçalho de onze colunas sobre
+    linhas de dezoito). Os dois dariam a mesma chave de saída; vale o ``.csv`` (ou o
+    primeiro formato de ``_PREFERENCIA_DE_MEMBRO``) e o outro não é lido. Devolve os
+    membros a ler e, de cada membro ignorado, o texto do aviso e se o conteúdo
+    difere (pelo CRC-32 que o ZIP guarda; só o ZIP o mostra).
+    """
+    grupos: dict[str, list[str]] = {}
+    for name in names:
+        if name is not None:
+            stem = str(PurePosixPath(name).with_suffix("")).lower()
+            grupos.setdefault(stem, []).append(name)
+    ignorados: dict[str, str] = {}
+    for membros in grupos.values():
+        if len(membros) < 2:
+            continue
+        ordem = sorted(
+            membros,
+            key=lambda n: (
+                _PREFERENCIA_DE_MEMBRO.index(PurePosixPath(n).suffix.lower())
+                if PurePosixPath(n).suffix.lower() in _PREFERENCIA_DE_MEMBRO
+                else len(_PREFERENCIA_DE_MEMBRO),
+                n,
+            ),
+        )
+        for repetido in ordem[1:]:
+            ignorados[repetido] = ordem[0]
+    avisos: list[tuple[str, bool]] = []
+    for repetido, mantido in ignorados.items():
+        igual = _crc_do_membro(path, kind, repetido) == _crc_do_membro(
+            path, kind, mantido
+        )
+        texto = f"{path.name}: {repetido} repete {mantido} e não foi lido"
+        if not igual:
+            texto += f" (o conteúdo difere; vale {mantido})"
+        avisos.append((texto, not igual))
+    return [n for n in names if n not in ignorados], avisos
 
 
 class TransparenciaSpLakeConverter:
@@ -615,8 +863,11 @@ class TransparenciaSpLakeConverter:
             partition_keys=["ano", "mes"],
             partition_types=partition_types_for(["ano", "mes"]),
         )
-        writer = LakeWriter(
-            lake_path / self.source_id / "remuneracao", descriptor, force=force
+        writer = _novo_writer(
+            lake_path / self.source_id / "remuneracao",
+            descriptor,
+            "remuneracao",
+            force=force,
         )
 
         # Gather active raw files
@@ -661,6 +912,12 @@ class TransparenciaSpLakeConverter:
                 res.errors.append(f"{raw_file.name}: arquivo ilegível: {exc}")
                 continue
 
+            members, repetidos = _membros_distintos(raw_file, kind, members)
+            for aviso, difere in repetidos:
+                logger.info("transparencia-sp: %s", aviso)
+                if difere:
+                    res.warnings.append(aviso)
+
             # Todas as saídas do arquivo, antes da primeira gravação. Um membro que
             # falha fica na lista e nunca é gravado: o arquivo é reaberto a cada
             # build e o erro volta, como sem o pulo. O que só tem cabeçalho nunca
@@ -688,7 +945,14 @@ class TransparenciaSpLakeConverter:
                     with _member_as_utf8(raw_file, kind, name) as csv_path:
                         try:
                             written = _write_member(
-                                writer, csv_path, raw_file, partitions, key, outputs
+                                writer,
+                                csv_path,
+                                raw_file,
+                                partitions,
+                                key,
+                                outputs,
+                                res.warnings,
+                                label,
                             )
                         except Exception as exc:
                             if not _is_ragged_error(exc):
@@ -702,7 +966,14 @@ class TransparenciaSpLakeConverter:
                                 changed,
                             )
                             written = _write_member(
-                                writer, fixed, raw_file, partitions, key, outputs
+                                writer,
+                                fixed,
+                                raw_file,
+                                partitions,
+                                key,
+                                outputs,
+                                res.warnings,
+                                label,
                             )
                         if written is None:
                             continue

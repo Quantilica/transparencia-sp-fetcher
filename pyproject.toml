@@ -30,8 +30,8 @@ dependencies = [
 
 [project.optional-dependencies]
 analysis = [
-    "polars>=1.0.0",
-    "quantilica-analytics>=0.15.0",
+    "polars>=1.30.0",
+    "quantilica-analytics>=0.18.0",
 ]
 # Série antiga (RAR): libarchive-c é wheel puro, mas exige a biblioteca libarchive do
 # sistema (Fedora: libarchive; Debian/Ubuntu: libarchive13). O 7zip do Fedora não lê RAR;
@@ -64,7 +64,7 @@ dev = [
     "quantilica-core[docs]>=0.28.2",
     "pytest-cov",
     "quantilica-cli>=0.31.0",
-    "typer>=0.15.0",
+    "typer>=0.15.4",
     "rich>=13.0.0",
 ]
 
