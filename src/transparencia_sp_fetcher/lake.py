@@ -551,9 +551,7 @@ def _extra_dtype(nome: str) -> Any:
 
 
 def _member_frame(
-    csv_path: Path,
-    partitions: dict[str, int],
-    perdas: dict[str, int] | None = None,
+    csv_path: Path, perdas: dict[str, int] | None = None
 ) -> pl.LazyFrame | None:
     """Plano lazy (streaming) de um membro, ou ``None`` se só tiver cabeçalho.
 
@@ -624,10 +622,10 @@ def _member_frame(
         projection_pushdown=False,
         slice_pushdown=False,
     )
-    return lf.with_columns(
-        pl.lit(partitions["ano"]).cast(pl.Int32).alias("ano"),
-        pl.lit(partitions["mes"]).cast(pl.Int32).alias("mes"),
-    )
+    # ``ano`` e ``mes`` são só a partição (``partitions=`` do ``write_polars``): como
+    # coluna eles seriam descartados na gravação, depois de uma segunda avaliação do
+    # plano inteiro só para conferir que valem o da partição.
+    return lf
 
 
 def _write_member(
@@ -646,7 +644,7 @@ def _write_member(
     ``avisos`` (e não passa em silêncio).
     """
     perdas: dict[str, int] = {}
-    lf = _member_frame(csv_path, partitions, perdas)
+    lf = _member_frame(csv_path, perdas)
     if lf is None:
         return None
     written = writer.write_polars(
@@ -692,7 +690,7 @@ def _only_header(raw_file: Path, kind: str, name: str | None) -> bool:
         chunks.close()
     try:
         with _member_as_utf8(raw_file, kind, name, b"".join(parts)) as csv_path:
-            return _member_frame(csv_path, {"ano": 0, "mes": 0}) is None
+            return _member_frame(csv_path) is None
     except Exception:
         return False
 
