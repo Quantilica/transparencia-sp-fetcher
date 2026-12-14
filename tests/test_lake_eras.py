@@ -109,6 +109,7 @@ def test_esquema_canonico_e_o_das_eras() -> None:
     valores = [c for c, t in ESQUEMA.items() if t == pl.Float64]
     assert valores == [
         "remuneracao_do_mes",
+        "remuneracao_do_mes_com_abono_e_redutor",
         "ferias_e_13o_salario",
         "pagamentos_eventuais",
         "licenca_premio_indenizada",
@@ -133,7 +134,13 @@ def test_toda_era_sai_com_as_mesmas_colunas_tipos_e_nomes(tmp_path: Path) -> Non
         # `ano` e `mes` são a partição (a coluna igual a ela não é gravada)
         assert df.columns == list(ESQUEMA), era
         assert dict(df.schema) == ESQUEMA, era
-        assert df["remuneracao_do_mes"].to_list() == [1400.50], era
+        # TOTDOMES e TOTMES_FINAL incluem o abono e o redutor: coluna própria, e a
+        # remuneração do mês pura só existe de 2016-06 em diante
+        antiga = era in ("2012-totais", "2012-totais-final")
+        assert df["remuneracao_do_mes"].to_list() == [None if antiga else 1400.50], era
+        assert df["remuneracao_do_mes_com_abono_e_redutor"].to_list() == [
+            1400.50 if antiga else None
+        ], era
         assert df["nome"].to_list() == ["ANA TESTE"], era
 
     # o mesmo conteúdo, em cada era, no mesmo nome de coluna
@@ -433,3 +440,56 @@ def test_reconversao_troca_o_esquema_antigo_pelo_canonico(
         arquivos = list(pasta.glob("*.parquet"))
         assert len(arquivos) == 1, era
         assert list(pl.read_parquet_schema(arquivos[0])) == list(ESQUEMA), era
+
+
+# --- perdas de valor em vários lotes -------------------------------------------------
+
+
+def _muitas_linhas(raw: Path, linhas: int, a_cada: int) -> int:
+    """Membro com muitas linhas e um valor ruim a cada `a_cada`; devolve quantos."""
+    (raw / "remuneracao").mkdir(parents=True, exist_ok=True)
+    corpo = []
+    ruins = 0
+    for i in range(linhas):
+        ruim = i % a_cada == a_cada - 1
+        ruins += ruim
+        liquido = "ND" if ruim else "1.200,25"
+        corpo.append(
+            f"PESSOA {i};ANALISTA;SECRETARIA X;1.400,50;0,00;0,00;0,00;0,00;0,00;"
+            f"{liquido};ATIVOS"
+        )
+    texto = CABECALHOS["canonica"] + "\n" + "\n".join(corpo) + "\n"
+    (raw / "remuneracao" / "remuneracao_2024-05@20261101.csv").write_text(
+        texto, encoding="utf-8"
+    )
+    return ruins
+
+
+def test_contagem_de_perdas_e_exata_com_varios_lotes_em_paralelo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """O resolver zera `cast_failures` a cada `resolve()`: com lotes em paralelo e um
+    resolver só a contagem variava de rodada para rodada (perda sem aviso)."""
+    lotes: list[int] = []
+
+    class Contador(lake_mod.EraSchemaResolver):
+        def resolve(self, df, *a, **k):  # type: ignore[override]
+            lotes.append(df.height)
+            return super().resolve(df, *a, **k)
+
+    monkeypatch.setattr(lake_mod, "EraSchemaResolver", Contador)
+    raw = tmp_path / "raw"
+    ruins = _muitas_linhas(raw, 300_000, 2_500)
+    assert ruins == 120
+    for rodada in range(3):
+        lotes.clear()
+        caplog.clear()
+        res = converter.convert(raw, tmp_path / f"lake{rodada}")
+        assert res.errors == [], res.errors
+        assert len(lotes) > 3, lotes  # a conversão passou por vários lotes
+        assert len(res.warnings) == 1
+        assert f"total_liquido_r: {ruins}" in res.warnings[0], res.warnings
+        # um aviso agregado por arquivo, e nenhuma linha por lote do resolver
+        avisos = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert [r.name for r in avisos] == [lake_mod.logger.name], avisos
+        assert f"total_liquido_r: {ruins}" in avisos[0].getMessage()

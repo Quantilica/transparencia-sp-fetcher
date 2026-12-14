@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unicodedata
 import zipfile
 from collections.abc import Generator, Iterable, Iterator, Sequence
@@ -467,6 +468,7 @@ ESQUEMA: dict[str, Any] = {
     "data_de_ingresso": pl.String,
     "data_de_nomeacao_no_cargo": pl.String,
     "remuneracao_do_mes": pl.Float64,
+    "remuneracao_do_mes_com_abono_e_redutor": pl.Float64,
     "ferias_e_13o_salario": pl.Float64,
     "pagamentos_eventuais": pl.Float64,
     "licenca_premio_indenizada": pl.Float64,
@@ -480,19 +482,25 @@ ESQUEMA: dict[str, Any] = {
 #: esquema}``. A era de um arquivo é a que casa com mais colunas dele (as eras não
 #: dividem coluna, salvo ``totliq_final``, que tem o mesmo destino nas duas); o
 #: arquivo que já usa os nomes canônicos (2016-08 a 2025-06) não precisa de era.
-#: A equivalência é por nome e por continuidade dos valores entre meses vizinhos
-#: (a fonte não publica tabela de equivalência): ``totmes_final`` de 2016-05 tem
-#: média de R$ 4.133 e ``tot_remun`` de 2016-06, de R$ 4.200.
+#: A fonte não publica tabela de equivalência; ela vem do nome e dos valores por
+#: pessoa entre meses vizinhos. ``TOTDOMES`` e ``TOTMES_FINAL`` (até 2016-05) **não**
+#: são ``remuneracao_do_mes``: em 2016-05 x 2016-06, entre as pessoas com redutor,
+#: 94,5% têm ``TOTMES_FINAL = TOT_REMUN + TOT_AB_PERM + TOT_REDUTOR``, e
+#: ``TOT_REMUN`` (2016-06 em diante) é a remuneração do mês sem o abono e sem o
+#: redutor (em 2016-07 x 2016-08 é igual a ``REMUNERAÇÃO DO MÊS`` para 92,9% das
+#: pessoas com redutor). Eles vão para a coluna própria
+#: ``remuneracao_do_mes_com_abono_e_redutor``, e ``remuneracao_do_mes`` fica nula
+#: antes de 2016-06.
 ERAS: dict[str, dict[str, str]] = {
     # 2012-06 a 2012-09 (RAR): seis colunas
     "2012-totais": {
-        "totdomes": "remuneracao_do_mes",
+        "totdomes": "remuneracao_do_mes_com_abono_e_redutor",
         "totbruto": "total_bruto",
         "totliq": "total_liquido_r",
     },
     # 2012-10 a 2016-05 (RAR): os mesmos três totais com sufixo ``_final``
     "2012-totais-final": {
-        "totmes_final": "remuneracao_do_mes",
+        "totmes_final": "remuneracao_do_mes_com_abono_e_redutor",
         "totbru_final": "total_bruto",
         "totliq_final": "total_liquido_r",
     },
@@ -506,8 +514,8 @@ ERAS: dict[str, dict[str, str]] = {
         "tot_redutor": "redutor_salarial",
         "totliq_final": "total_liquido_r",
     },
-    # 2019-10 a 2021-02 (RAR): a coluna ``SITUAÇÃO`` traz ATIVOS, APOSENTADOS e
-    # PENSIONISTAS, os valores que ``GRUPO`` passa a trazer depois
+    # 2019-06 e 2019-09 a 2021-02 (RAR): a coluna ``SITUAÇÃO`` traz ATIVOS,
+    # APOSENTADOS e PENSIONISTAS, os valores que ``GRUPO`` passa a trazer depois
     "2019-situacao": {"situacao": "grupo"},
     # 2025-07 em diante (ZIP): cabeçalhos renomeados
     "2025-cabecalho-novo": {
@@ -548,6 +556,30 @@ def _era_do_arquivo(colunas: Iterable[str]) -> dict[str, str]:
 def _extra_dtype(nome: str) -> Any:
     """Tipo de uma coluna que nenhuma era conhece: valor em reais ou texto."""
     return pl.Float64 if _is_monetary(nome) else pl.String
+
+
+#: O resolver avisa a cada lote, por coluna (centenas de linhas por arquivo). Aqui
+#: o aviso é um só por arquivo, com o total (``_write_member``); o filtro cala o do
+#: resolver só na thread que está dentro de ``_resolver_calado``.
+_RESOLVER_LOG = "quantilica.analytics.schema"
+_calado = threading.local()
+
+
+class _SemAvisoPorLote(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not getattr(_calado, "ativo", False)
+
+
+logging.getLogger(_RESOLVER_LOG).addFilter(_SemAvisoPorLote())
+
+
+@contextmanager
+def _resolver_calado() -> Iterator[None]:
+    _calado.ativo = True
+    try:
+        yield
+    finally:
+        _calado.ativo = False
 
 
 def _member_frame(
@@ -598,18 +630,24 @@ def _member_frame(
         )
     lf = lf.with_columns(exprs)
 
-    def harmonizar(df: pl.DataFrame) -> pl.DataFrame:
-        out = resolver.resolve(df, "arquivo")
+    def harmonizar(df: pl.DataFrame) -> tuple[pl.DataFrame, dict[str, int]]:
+        # Um resolver por chamada: o motor chama esta função em lotes paralelos e o
+        # ``cast_failures`` do resolver é zerado a cada ``resolve()``.
+        local = EraSchemaResolver(resolver.schema, eras=resolver.eras)
+        with _resolver_calado():
+            out = local.resolve(df, "arquivo")
         ordem = [*ESQUEMA, *(c for c in out.columns if c not in ESQUEMA)]
-        return out.select(ordem)
+        return out.select(ordem), dict(local.cast_failures)
 
-    schema = harmonizar(lf.head(0).collect()).schema
+    schema = harmonizar(lf.head(0).collect())[0].schema
+    soma = threading.Lock()
 
     def por_lote(df: pl.DataFrame) -> pl.DataFrame:
-        out = harmonizar(df)
-        if perdas is not None:
-            for coluna, n in resolver.cast_failures.items():
-                perdas[coluna] = perdas.get(coluna, 0) + n
+        out, falhas = harmonizar(df)
+        if perdas is not None and falhas:
+            with soma:
+                for coluna, n in falhas.items():
+                    perdas[coluna] = perdas.get(coluna, 0) + n
         return out
 
     # Sem pushdown: o resolver renomeia e cria colunas, e o otimizador (polars 1.x)
@@ -654,12 +692,15 @@ def _write_member(
         file_key_name=key,
         origin_outputs=origin_outputs,
     )
-    if perdas and avisos is not None:
+    if perdas:
         detalhe = ", ".join(f"{c}: {n}" for c, n in sorted(perdas.items()))
-        avisos.append(
+        texto = (
             f"{label or raw_file.name} em {raw_file.name}: valor que não é número "
             f"ficou nulo ({detalhe})"
         )
+        logger.warning("transparencia-sp: %s", texto)
+        if avisos is not None:
+            avisos.append(texto)
     return written
 
 
