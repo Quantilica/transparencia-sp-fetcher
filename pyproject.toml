@@ -1,6 +1,6 @@
 [project]
 name = "transparencia-sp-fetcher"
-version = "0.3.1"
+version = "0.4.0"
 description = "Coletor e conversor Lake Hive de remuneração dos servidores de SP"
 readme = "README.md"
 authors = [
