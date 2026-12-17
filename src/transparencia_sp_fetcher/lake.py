@@ -511,6 +511,25 @@ def _one_line(exc: BaseException, limit: int = 1200) -> str:
     return texto if len(texto) <= limit else texto[: limit - 1] + "…"
 
 
+def _csv_limpo(lf: pl.LazyFrame, dest: Path) -> bool:
+    """Grava ``lf`` (texto aparado) em ``dest`` como CSV ``;`` com aspas só se preciso.
+
+    O contrato lê o CSV pelo DuckDB, que não apara texto; o aparo é do conversor, e
+    por isso o membro passa por aqui antes. Devolve se algum campo tem quebra de
+    linha (entre aspas), caso em que o DuckDB só lê com uma thread.
+    """
+    colunas = lf.collect_schema().names()
+    multilinha = bool(
+        lf.select(
+            pl.any_horizontal(pl.col(c).str.contains(r"[\r\n]") for c in colunas).any()
+        )
+        .collect()
+        .item()
+    )
+    lf.sink_csv(dest, separator=";", quote_style="necessary", engine="streaming")
+    return multilinha
+
+
 def _write_member(
     writer: LakeWriter,
     csv_path: Path,
@@ -523,22 +542,32 @@ def _write_member(
 ):
     """Escreve um membro; ``None`` se ele só tiver cabeçalho.
 
-    Valor que não converte para o tipo do contrato, dentro da tolerância do contrato,
+    O texto é aparado (:func:`_member_frame`) e o contrato tipa as colunas na escrita
+    (DuckDB). Valor que não converte para o tipo, dentro da tolerância do contrato,
     vira nulo; a contagem por coluna vai para ``avisos`` (e não passa em silêncio).
     Acima da tolerância o motor falha com a coluna, a contagem e exemplos.
     """
     lf = _member_frame(csv_path)
     if lf is None:
         return None
-    written = writer.write_polars(
-        lf,
-        src=raw_file,
+    limpo = csv_path.with_name("membro-limpo.csv")
+    multilinha = _csv_limpo(lf, limpo)
+    written = writer.write_duckdb(
+        limpo,
+        src_origin=raw_file,
         partitions=partitions,
         file_key_name=key,
-        origin_outputs=origin_outputs,
+        separator=";",
+        encoding="utf-8",
+        header=True,
+        quote='"',
+        escape='"',
+        parallel=not multilinha,
         contract=contrato("remuneracao"),
         converter=f"transparencia-sp-fetcher {__version__}",
+        origin_outputs=origin_outputs,
     )
+    limpo.unlink(missing_ok=True)
     if written.cast_nulls:
         detalhe = ", ".join(f"{c}: {n}" for c, n in sorted(written.cast_nulls.items()))
         texto = (

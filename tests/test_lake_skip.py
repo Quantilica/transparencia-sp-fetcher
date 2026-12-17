@@ -197,14 +197,14 @@ def _parquets(lake: Path) -> int:
 
 def _falha_gravando(monkeypatch: pytest.MonkeyPatch, trecho: str) -> None:
     """Faz falhar a gravação do membro cuja chave contém ``trecho``."""
-    original = lake_mod.LakeWriter.write_polars
+    original = lake_mod.LakeWriter.write_duckdb
 
     def falha(self: Any, *args: Any, **kwargs: Any) -> Any:
         if trecho in (kwargs.get("file_key_name") or "").lower():
             raise RuntimeError(f"falha simulada em {trecho}")
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(lake_mod.LakeWriter, "write_polars", falha)
+    monkeypatch.setattr(lake_mod.LakeWriter, "write_duckdb", falha)
 
 
 def test_zip_interrompido_num_membro_e_completado_na_rodada_seguinte(
@@ -254,14 +254,14 @@ def test_lake_sem_declaracao_reconverte_uma_vez_e_depois_pula(
     tmp_path: Path, acessos: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw, lake = _bruto(tmp_path), tmp_path / "lake"
-    original = lake_mod.LakeWriter.write_polars
+    original = lake_mod.LakeWriter.write_duckdb
 
     def sem(self: Any, *a: Any, **k: Any) -> Any:
         k.pop("origin_outputs", None)  # lake gravado antes da declaração
         return original(self, *a, **k)
 
     with monkeypatch.context() as m:
-        m.setattr(lake_mod.LakeWriter, "write_polars", sem)
+        m.setattr(lake_mod.LakeWriter, "write_duckdb", sem)
         res = converter.convert(raw, lake, datasets=["remuneracao"])
     n = res.converted
     assert n >= 3 and res.errors == []
