@@ -1,16 +1,16 @@
 {
   "fonte": "transparencia-sp",
   "dataset": "remuneracao",
-  "gerado_em": "2026-12-14T23:25:56+00:00",
+  "gerado_em": "2026-12-17T13:30:21+00:00",
   "particoes": [
     "ano",
     "mes"
   ],
   "colunas": [
     {
-      "nome": "nome",
+      "nome": "nome_servidor",
       "tipos": [
-        "large_string"
+        "string"
       ],
       "periodo_inicio": "2012-06",
       "periodo_fim": "2026-11"
@@ -18,163 +18,163 @@
     {
       "nome": "cpf",
       "tipos": [
-        "large_string"
+        "string"
+      ],
+      "periodo_inicio": "2026-06",
+      "periodo_fim": "2026-11"
+    },
+    {
+      "nome": "nome_cargo",
+      "tipos": [
+        "string"
       ],
       "periodo_inicio": "2012-06",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "cargo",
+      "nome": "nome_orgao",
       "tipos": [
-        "large_string"
+        "string"
       ],
       "periodo_inicio": "2012-06",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "orgao",
+      "nome": "grupo_funcional",
       "tipos": [
-        "large_string"
+        "string"
       ],
-      "periodo_inicio": "2012-06",
-      "periodo_fim": "2026-11"
-    },
-    {
-      "nome": "grupo",
-      "tipos": [
-        "large_string"
-      ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2019-06",
       "periodo_fim": "2026-11"
     },
     {
       "nome": "situacao_funcional",
       "tipos": [
-        "large_string"
+        "string"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2025-07",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "regime_de_contratacao",
+      "nome": "regime_contratacao",
       "tipos": [
-        "large_string"
+        "string"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2025-07",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "jornada_de_trabalho",
+      "nome": "jornada_trabalho",
       "tipos": [
-        "large_string"
+        "string"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2025-07",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "referencia",
+      "nome": "referencia_salarial",
       "tipos": [
-        "large_string"
+        "string"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2025-07",
       "periodo_fim": "2026-11"
     },
     {
       "nome": "grau",
       "tipos": [
-        "large_string"
+        "string"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2025-07",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "data_de_ingresso",
+      "nome": "data_ingresso",
       "tipos": [
-        "large_string"
+        "date32[day]"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2025-07",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "data_de_nomeacao_no_cargo",
+      "nome": "data_nomeacao_cargo",
       "tipos": [
-        "large_string"
+        "date32[day]"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2025-07",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "remuneracao_do_mes",
+      "nome": "valor_remuneracao_mes",
       "tipos": [
-        "double"
+        "decimal128(18, 2)"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2016-06",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "remuneracao_do_mes_com_abono_e_redutor",
+      "nome": "valor_remuneracao_mes_com_abono_e_redutor",
       "tipos": [
-        "double"
+        "decimal128(18, 2)"
       ],
       "periodo_inicio": "2012-06",
+      "periodo_fim": "2016-05"
+    },
+    {
+      "nome": "valor_ferias_13o_salario",
+      "tipos": [
+        "decimal128(18, 2)"
+      ],
+      "periodo_inicio": "2016-06",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "ferias_e_13o_salario",
+      "nome": "valor_pagamentos_eventuais",
       "tipos": [
-        "double"
+        "decimal128(18, 2)"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2016-06",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "pagamentos_eventuais",
+      "nome": "valor_licenca_premio_indenizada",
       "tipos": [
-        "double"
+        "decimal128(18, 2)"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2016-06",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "licenca_premio_indenizada",
+      "nome": "valor_abono_permanencia_outras_indenizacoes",
       "tipos": [
-        "double"
+        "decimal128(18, 2)"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2016-06",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "abono_permanencia_outras_indenizacoes",
+      "nome": "valor_redutor_salarial",
       "tipos": [
-        "double"
+        "decimal128(18, 2)"
       ],
-      "periodo_inicio": "2012-06",
+      "periodo_inicio": "2016-06",
       "periodo_fim": "2026-11"
     },
     {
-      "nome": "redutor_salarial",
+      "nome": "valor_total_bruto",
       "tipos": [
-        "double"
+        "decimal128(18, 2)"
       ],
       "periodo_inicio": "2012-06",
-      "periodo_fim": "2026-11"
+      "periodo_fim": "2016-05"
     },
     {
-      "nome": "total_bruto",
+      "nome": "valor_total_liquido",
       "tipos": [
-        "double"
-      ],
-      "periodo_inicio": "2012-06",
-      "periodo_fim": "2026-11"
-    },
-    {
-      "nome": "total_liquido_r",
-      "tipos": [
-        "double"
+        "decimal128(18, 2)"
       ],
       "periodo_inicio": "2012-06",
       "periodo_fim": "2026-11"
     }
   ],
-  "arquivos": 10
+  "arquivos": 16
 }

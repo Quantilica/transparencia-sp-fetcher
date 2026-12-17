@@ -7,6 +7,20 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Contrato de colunas do dataset `remuneracao`** (`src/transparencia_sp_fetcher/contratos/remuneracao.columns.toml`, empacotado com o fetcher e lido por `transparencia_sp_fetcher.lake.contrato()`): nome no lake, cabeçalhos de todas as eras na fonte, tipo, formato, descrição e unidade de cada uma das 21 colunas. A tabela Variáveis e o esquema de `docs/datasets/` derivam dele.
+
+### Alterado
+
+- **BREAKING (para quem lê o lake): o Parquet passa a ser tipado e os nomes de 18 das 21 colunas mudam** (`contract_version` 2, `quantilica.schema_version` 2). Os valores em reais saem de `float64` para `decimal(18,2)` exato e `data_de_ingresso` e `data_de_nomeacao_no_cargo` saem de texto para `date`. Nomes: `nome` → `nome_servidor`, `cargo` → `nome_cargo`, `orgao` → `nome_orgao`, `grupo` → `grupo_funcional`, `regime_de_contratacao` → `regime_contratacao`, `jornada_de_trabalho` → `jornada_trabalho`, `referencia` → `referencia_salarial`, `data_de_ingresso` → `data_ingresso`, `data_de_nomeacao_no_cargo` → `data_nomeacao_cargo`, `remuneracao_do_mes` → `valor_remuneracao_mes`, `remuneracao_do_mes_com_abono_e_redutor` → `valor_remuneracao_mes_com_abono_e_redutor`, `ferias_e_13o_salario` → `valor_ferias_13o_salario`, `pagamentos_eventuais` → `valor_pagamentos_eventuais`, `licenca_premio_indenizada` → `valor_licenca_premio_indenizada`, `abono_permanencia_outras_indenizacoes` → `valor_abono_permanencia_outras_indenizacoes`, `redutor_salarial` → `valor_redutor_salarial`, `total_bruto` → `valor_total_bruto`, `total_liquido_r` → `valor_total_liquido`. `cpf`, `situacao_funcional` e `grau` não mudam de nome (o `cpf` segue mascarado, como a fonte publica). Um lake gerado por versões anteriores precisa ser reconstruído (`convert --force` não basta: misturaria colunas antigas e novas); a revisão do conversor sobe para 2.
+- Os cabeçalhos de todas as eras entram no contrato, em uma coluna por conceito; saem do conversor o esquema `ESQUEMA`, as eras `ERAS` e o `EraSchemaResolver`. Os dois totais da série antiga continuam em colunas separadas da remuneração do mês, pois não são o mesmo conceito.
+- Uma coluna do arquivo que o contrato não declara faz a conversão do arquivo falhar, com o nome da coluna na mensagem; antes ela era gravada como texto.
+- Um valor que não converte para o tipo da coluna vira nulo até 0,1% das linhas do arquivo (contado em `quantilica.cast_nulls` e no aviso da conversão); acima disso o arquivo falha, com coluna, contagem e exemplos. Em todo o bruto (191 arquivos, 201,66 milhões de linhas) só há uma data inválida da fonte (`51/60/ 202` em `data_ingresso`, 5 linhas de 2026-04 e 2026-05), que vira nulo.
+- A tipagem passa a ser feita pelo DuckDB, depois do aparo do texto pelo Polars (o motor Polars do contrato levava cerca de 90 s por arquivo de 1 milhão de linhas, contra cerca de 10 s).
+- A mensagem de erro de conversão de um arquivo passa a ter todas as linhas do erro do motor (antes, só a primeira), para que a coluna que falhou apareça.
+- O extra `analysis` passa a depender de um `quantilica-analytics` (e de um `quantilica-core`) com contrato de colunas tipado (`DataContract.from_toml`, `SCHEMA_VERSION`); os pisos de versão são fixados na release.
+
 ## [0.4.0] - 2026-12-15
 
 ### Corrigido

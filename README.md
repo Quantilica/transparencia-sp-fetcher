@@ -69,6 +69,16 @@ quantilica transparencia-sp sync -o /data/transparencia-sp
 quantilica transparencia-sp convert -i /data/transparencia-sp --lake /data/lake
 ```
 
+## Parquet tipado e contrato de colunas
+
+O dataset `remuneracao` é gravado em Parquet **tipado**, com nomes descritivos em português (`NOME` → `nome_servidor`, `TOTAL LIQUÍDO (R$)` → `valor_total_liquido`). Valores em reais são `decimal(18,2)` (exatos), `DATA DE INGRESSO` e `DATA DE NOMEAÇÃO NO CARGO` são `date` e o resto é texto; o CPF, mascarado pela fonte, segue como publicado. Os cabeçalhos de todas as eras da fonte levam às mesmas 21 colunas (as que uma era não publica ficam nulas).
+
+O contrato de colunas é o arquivo `contratos/remuneracao.columns.toml`, empacotado com o fetcher: a fonte única de nomes e tipos, com o nome (ou nomes, por era) na fonte, o formato da data, a descrição e a unidade que alimentam a documentação. O conversor o lê por `transparencia_sp_fetcher.lake.contrato("remuneracao")`; o rodapé de cada Parquet registra `quantilica.schema_version`, `quantilica.contract.version` e a contagem de valores que viraram nulo por falha de conversão (`quantilica.cast_nulls`).
+
+- Uma coluna do arquivo que o contrato não declara **faz a conversão do arquivo falhar**, com o nome da coluna na mensagem: declare-a no contrato (e suba `contract_version`) antes de reconverter.
+- Um valor que não converte derruba o arquivo quando passa de 0,1% das linhas; abaixo disso vira nulo e é contado no rodapé.
+- Mudar o contrato (versão) ou a revisão do conversor faz o próximo `convert` reconverter, sem `--force`.
+
 ## Documentação dos dados
 
 O que o dataset contém, de onde vem, como chega ao lake e os cuidados de uso: [docs/README.md](docs/README.md).
