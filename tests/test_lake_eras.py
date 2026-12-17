@@ -1,8 +1,10 @@
-"""Eras de cabeçalho, texto sem espaços nas pontas, membro repetido e revisão."""
+"""Eras de cabeçalho no contrato, texto sem espaços, membro repetido, revisão."""
 
 from __future__ import annotations
 
 import zipfile
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
@@ -12,11 +14,9 @@ from quantilica.analytics.lake import check_dataset
 
 from transparencia_sp_fetcher import lake as lake_mod
 from transparencia_sp_fetcher.lake import (
-    ERAS,
-    ESQUEMA,
     REVISAO_DO_CONVERSOR,
     SOURCE_ID,
-    _era_do_arquivo,
+    contrato,
     converter,
 )
 
@@ -103,21 +103,21 @@ def _lido(lake: Path, era: str) -> pl.DataFrame:
     return pl.read_parquet(next(pasta.glob("*.parquet")))
 
 
-def test_esquema_canonico_e_o_das_eras() -> None:
-    destinos = {d for mapa in ERAS.values() for d in mapa.values()}
-    assert destinos <= set(ESQUEMA), destinos - set(ESQUEMA)
-    valores = [c for c, t in ESQUEMA.items() if t == pl.Float64]
-    assert valores == [
-        "remuneracao_do_mes",
-        "remuneracao_do_mes_com_abono_e_redutor",
-        "ferias_e_13o_salario",
-        "pagamentos_eventuais",
-        "licenca_premio_indenizada",
-        "abono_permanencia_outras_indenizacoes",
-        "redutor_salarial",
-        "total_bruto",
-        "total_liquido_r",
-    ]
+COLUNAS = [f.name for f in contrato("remuneracao").fields]
+D = Decimal
+
+TIPOS = {
+    **{c: pl.String for c in COLUNAS},
+    "data_ingresso": pl.Date,
+    "data_nomeacao_cargo": pl.Date,
+    **{c: pl.Decimal(18, 2) for c in COLUNAS if c.startswith("valor_")},
+}
+
+
+def test_contrato_tem_as_21_colunas_do_lake_e_nenhuma_por_era() -> None:
+    assert len(COLUNAS) == 21
+    # um conceito, uma coluna: nada de sufixo de era nem de ano
+    assert not [c for c in COLUNAS if any(ch.isdigit() for ch in c.replace("13o", ""))]
 
 
 def test_toda_era_sai_com_as_mesmas_colunas_tipos_e_nomes(tmp_path: Path) -> None:
@@ -132,42 +132,49 @@ def test_toda_era_sai_com_as_mesmas_colunas_tipos_e_nomes(tmp_path: Path) -> Non
     for era in CABECALHOS:
         df = _lido(lake, era)
         # `ano` e `mes` são a partição (a coluna igual a ela não é gravada)
-        assert df.columns == list(ESQUEMA), era
-        assert dict(df.schema) == ESQUEMA, era
+        assert df.columns == COLUNAS, era
+        assert dict(df.schema) == TIPOS, era
         # TOTDOMES e TOTMES_FINAL incluem o abono e o redutor: coluna própria, e a
         # remuneração do mês pura só existe de 2016-06 em diante
         antiga = era in ("2012-totais", "2012-totais-final")
-        assert df["remuneracao_do_mes"].to_list() == [None if antiga else 1400.50], era
-        assert df["remuneracao_do_mes_com_abono_e_redutor"].to_list() == [
-            1400.50 if antiga else None
+        assert df["valor_remuneracao_mes"].to_list() == [
+            None if antiga else D("1400.50")
         ], era
-        assert df["nome"].to_list() == ["ANA TESTE"], era
+        assert df["valor_remuneracao_mes_com_abono_e_redutor"].to_list() == [
+            D("1400.50") if antiga else None
+        ], era
+        assert df["nome_servidor"].to_list() == ["ANA TESTE"], era
 
     # o mesmo conteúdo, em cada era, no mesmo nome de coluna
-    assert _lido(lake, "2012-totais")["total_bruto"].to_list() == [1600.0]
-    assert _lido(lake, "2012-totais-final")["total_liquido_r"].to_list() == [1200.25]
+    assert _lido(lake, "2012-totais")["valor_total_bruto"].to_list() == [D("1600.00")]
+    assert _lido(lake, "2012-totais-final")["valor_total_liquido"].to_list() == [
+        D("1200.25")
+    ]
     parcelas = _lido(lake, "2016-parcelas")
-    assert parcelas["ferias_e_13o_salario"].to_list() == [100.0]
-    assert parcelas["pagamentos_eventuais"].to_list() == [200.0]
-    assert parcelas["licenca_premio_indenizada"].to_list() == [300.0]
-    assert parcelas["abono_permanencia_outras_indenizacoes"].to_list() == [400.0]
-    assert parcelas["redutor_salarial"].to_list() == [-50.0]
-    assert parcelas["total_liquido_r"].to_list() == [1200.25]
-    assert parcelas["total_bruto"].to_list() == [None]  # a era não publica
+    assert parcelas["valor_ferias_13o_salario"].to_list() == [D("100.00")]
+    assert parcelas["valor_pagamentos_eventuais"].to_list() == [D("200.00")]
+    assert parcelas["valor_licenca_premio_indenizada"].to_list() == [D("300.00")]
+    assert parcelas["valor_abono_permanencia_outras_indenizacoes"].to_list() == [
+        D("400.00")
+    ]
+    assert parcelas["valor_redutor_salarial"].to_list() == [D("-50.00")]
+    assert parcelas["valor_total_liquido"].to_list() == [D("1200.25")]
+    assert parcelas["valor_total_bruto"].to_list() == [None]  # a era não publica
     # `SITUAÇÃO` de 2019 a 2021 tem os valores de `GRUPO`
     situacao = _lido(lake, "2019-situacao")
-    assert situacao["grupo"].to_list() == ["ATIVOS"]
+    assert situacao["grupo_funcional"].to_list() == ["ATIVOS"]
     assert situacao["situacao_funcional"].to_list() == [None]
     novo = _lido(lake, "2025-cabecalho-novo")
-    assert novo["total_liquido_r"].to_list() == [1200.25]
+    assert novo["valor_total_liquido"].to_list() == [D("1200.25")]
     assert novo["situacao_funcional"].to_list() == ["EM EXERCICIO"]
     assert novo["cpf"].to_list() == [None]
+    assert novo["data_ingresso"].to_list() == [date(2025, 6, 16)]
     corrente = _lido(lake, "corrente")
-    assert corrente["cpf"].to_list() == ["***.123.456-**"]
+    assert corrente["cpf"].to_list() == ["***.123.456-**"]  # mascarado, como veio
     assert corrente["situacao_funcional"].to_list() == ["EM EXERCICIO"]
-    assert corrente["jornada_de_trabalho"].to_list() == ["40"]
-    assert corrente["data_de_ingresso"].to_list() == ["16/06/2025"]
-    assert corrente["data_de_nomeacao_no_cargo"].to_list() == ["17/06/2025"]
+    assert corrente["jornada_trabalho"].to_list() == ["40"]
+    assert corrente["data_ingresso"].to_list() == [date(2025, 6, 16)]
+    assert corrente["data_nomeacao_cargo"].to_list() == [date(2025, 6, 17)]
 
 
 def test_o_dataset_une_as_eras_sem_colunas_a_mais(tmp_path: Path) -> None:
@@ -177,43 +184,35 @@ def test_o_dataset_une_as_eras_sem_colunas_a_mais(tmp_path: Path) -> None:
     todos = pl.read_parquet(
         lake / SOURCE_ID / "remuneracao" / "**" / "*.parquet", hive_partitioning=False
     )
-    assert todos.columns == list(ESQUEMA)
+    assert todos.columns == COLUNAS
     assert todos.height == len(CABECALHOS)
 
 
-def test_cada_era_e_reconhecida_pelo_cabecalho() -> None:
-    def colunas(era: str) -> list[str]:
-        return [lake_mod._norm_col(c) for c in CABECALHOS[era].split(";")]
+def test_todo_cabecalho_de_toda_era_casa_com_uma_coluna_do_contrato() -> None:
+    from quantilica.analytics.lake_tipos import match_columns
 
-    for nome, mapa in ERAS.items():
-        assert _era_do_arquivo(colunas(nome)) == mapa, nome
-    assert _era_do_arquivo(colunas("canonica")) == {}
-    # `totliq_final` é de duas eras; vale a que casa com mais colunas
-    assert _era_do_arquivo(colunas("2012-totais-final")) == ERAS["2012-totais-final"]
-
-
-def test_destino_que_o_arquivo_ja_tem_nao_e_sobrescrito() -> None:
-    """Arquivo com `remuneracao` e `remuneracao_do_mes`: sem colisão de nomes."""
-    mapa = _era_do_arquivo(["nome", "remuneracao", "remuneracao_do_mes", "redutor"])
-    assert "remuneracao" not in mapa
-    assert mapa["redutor"] == "redutor_salarial"
+    for era, cabecalho in CABECALHOS.items():
+        m = match_columns(contrato("remuneracao"), cabecalho.split(";"))
+        assert not m.extras, (era, m.extras)
+        assert not m.reserved, era
+    # o cabeçalho de 2026-05 sem linha de cabeçalho (os nomes atuais) também
+    m = match_columns(contrato("remuneracao"), list(lake_mod.CABECALHO_ATUAL))
+    assert not m.extras and not m.reserved
 
 
-def test_coluna_desconhecida_nao_se_perde(tmp_path: Path) -> None:
+def test_coluna_desconhecida_falha_com_o_nome_dela(tmp_path: Path) -> None:
+    """``colunas_extras = "erro"``: coluna nova da fonte não passa em silêncio."""
     raw, lake = tmp_path / "raw", tmp_path / "lake"
     (raw / "remuneracao").mkdir(parents=True)
     (raw / "remuneracao" / "remuneracao_2024-05@20261101.csv").write_text(
-        "Nome;Rubrica Nova;Valor Liquido Novo\nANA TESTE;texto;1.234,50\n",
+        "Nome;Rubrica Nova;TOTAL LIQUÍDO (R$)\nANA TESTE;texto;1.234,50\n",
         encoding="utf-8",
     )
     res = converter.convert(raw, lake)
-    assert res.errors == [], res.errors
-    df = pl.read_parquet(
-        next((lake / SOURCE_ID / "remuneracao" / "ano=2024").rglob("*.parquet"))
-    )
-    assert df.columns == [*ESQUEMA, "rubrica_nova", "valor_liquido_novo"]
-    assert df["rubrica_nova"].to_list() == ["texto"]
-    assert df["valor_liquido_novo"].to_list() == [1234.5]  # valor em reais
+    assert res.converted == 0
+    assert len(res.errors) == 1
+    assert "Rubrica Nova" in res.errors[0]
+    assert "não declara" in res.errors[0]
 
 
 def test_texto_sem_espacos_nas_pontas(tmp_path: Path) -> None:
@@ -230,11 +229,11 @@ def test_texto_sem_espacos_nas_pontas(tmp_path: Path) -> None:
     )
     assert converter.convert(raw, lake).errors == []
     df = _lido_em(lake, 2025, 7)
-    assert df["nome"].to_list() == ["ANA TESTE"]
-    assert df["cargo"].to_list() == ["ANALISTA"]
-    assert df["orgao"].to_list() == ["SECRETARIA   X"]  # só as pontas
+    assert df["nome_servidor"].to_list() == ["ANA TESTE"]
+    assert df["nome_cargo"].to_list() == ["ANALISTA"]
+    assert df["nome_orgao"].to_list() == ["SECRETARIA   X"]  # só as pontas
     assert df["situacao_funcional"].to_list() == [None]  # só espaços vira nulo
-    assert df["remuneracao_do_mes"].to_list() == [1400.5]
+    assert df["valor_remuneracao_mes"].to_list() == [D("1400.50")]
 
 
 def _lido_em(lake: Path, ano: int, mes: int) -> pl.DataFrame:
@@ -295,8 +294,8 @@ def test_membro_txt_diferente_do_csv_avisa_e_vale_o_csv(tmp_path: Path) -> None:
     assert "difere" in res.warnings[0]
     df = _lido_em(lake, 2026, 5)
     assert df.height == 1
-    assert df["total_liquido_r"].to_list() == [1200.25]
-    assert df["data_de_nomeacao_no_cargo"].to_list() == ["17/06/2025"]
+    assert df["valor_total_liquido"].to_list() == [D("1200.25")]
+    assert df["data_nomeacao_cargo"].to_list() == [date(2025, 6, 17)]
 
 
 def test_membro_txt_sozinho_e_membros_de_outro_nome_seguem_lidos(
@@ -340,7 +339,9 @@ def test_membros_distintos_prefere_csv_e_nao_toca_outros(tmp_path: Path) -> None
     assert lake_mod._membros_distintos(zpath, "plain", [None]) == ([None], [])
 
 
-def test_valor_em_reais_que_nao_converte_vira_nulo_com_aviso(tmp_path: Path) -> None:
+def test_valor_que_nao_converte_acima_da_tolerancia_falha_com_coluna_e_exemplo(
+    tmp_path: Path,
+) -> None:
     raw, lake = tmp_path / "raw", tmp_path / "lake"
     (raw / "remuneracao").mkdir(parents=True)
     texto = (
@@ -354,11 +355,26 @@ def test_valor_em_reais_que_nao_converte_vira_nulo_com_aviso(tmp_path: Path) -> 
         texto, encoding="utf-8"
     )
     res = converter.convert(raw, lake)
+    assert res.converted == 0
+    assert len(res.errors) == 1
+    assert "valor_total_liquido" in res.errors[0]
+    assert "ND" in res.errors[0]
+
+
+def test_valor_que_nao_converte_dentro_da_tolerancia_vira_nulo_com_aviso(
+    tmp_path: Path,
+) -> None:
+    raw, lake = tmp_path / "raw", tmp_path / "lake"
+    ruins = _muitas_linhas(raw, 3_000, 3_000)
+    assert ruins == 1  # 1 em 3.000 (0,033%) está abaixo do 0,1% do contrato
+    res = converter.convert(raw, lake)
     assert res.errors == [], res.errors
     df = _lido_em(lake, 2024, 5)
-    assert df["total_liquido_r"].to_list() == [None, 900.0]
+    assert df["valor_total_liquido"].null_count() == 1
     assert len(res.warnings) == 1
-    assert "total_liquido_r: 1" in res.warnings[0]
+    assert "valor_total_liquido: 1" in res.warnings[0]
+    meta = pq.read_metadata(next((lake / SOURCE_ID).rglob("*.parquet"))).metadata
+    assert meta[b"quantilica.cast_nulls"] == b'{"valor_total_liquido": 1}'
 
 
 # --- revisão do conversor ----------------------------------------------------------
@@ -372,7 +388,7 @@ def _revisoes(lake: Path) -> set[bytes | None]:
 
 
 def test_revisao_declarada_so_para_o_dataset_afetado() -> None:
-    assert REVISAO_DO_CONVERSOR == {"remuneracao": 1}
+    assert REVISAO_DO_CONVERSOR == {"remuneracao": 2}
     assert converter.datasets() == ["remuneracao"]
 
 
@@ -400,7 +416,7 @@ def test_lake_sem_revisao_e_reconvertido_inteiro_sem_force(
     r1 = converter.convert(raw, lake)
     assert r1.errors == [], r1.errors
     assert (r1.converted, r1.skipped) == (total, 0)
-    assert _revisoes(lake) == {b"1"}
+    assert _revisoes(lake) == {b"2"}
     assert not check_dataset(lake / SOURCE_ID / "remuneracao")
 
     # estável: a rodada seguinte pula tudo
@@ -409,37 +425,40 @@ def test_lake_sem_revisao_e_reconvertido_inteiro_sem_force(
 
     # revisão maior no futuro reconverte de novo
     with monkeypatch.context() as m:
-        m.setattr(lake_mod, "REVISAO_DO_CONVERSOR", {"remuneracao": 2})
+        m.setattr(lake_mod, "REVISAO_DO_CONVERSOR", {"remuneracao": 3})
         r3 = converter.convert(raw, lake)
     assert (r3.converted, r3.skipped) == (total, 0)
-    assert _revisoes(lake) == {b"2"}
+    assert _revisoes(lake) == {b"3"}
 
 
-def test_reconversao_troca_o_esquema_antigo_pelo_canonico(
+def test_reconversao_troca_o_esquema_antigo_pelo_do_contrato(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Sem lake misto: partição gravada com colunas da era é regravada no esquema."""
+    """Sem lake misto: partição gravada com outro contrato é regravada com este."""
     raw, lake = tmp_path / "raw", tmp_path / "lake"
     _bruto_de_todas_as_eras(raw)
-    ano, mes = PERIODOS["2025-cabecalho-novo"]
     ds = lake / SOURCE_ID / "remuneracao"
-    # grava a partição à moda antiga: nomes do cabeçalho, sem revisão
+    antigo = contrato("remuneracao")
+    texto = (
+        (Path(lake_mod.__file__).parent / "contratos" / "remuneracao.columns.toml")
+        .read_text(encoding="utf-8")
+        .replace('"nome_servidor"', '"nome_antigo"')
+        .replace("contract_version = 2", "contract_version = 1")
+    )
     with monkeypatch.context() as m:
-        m.setattr(lake_mod, "REVISAO_DO_CONVERSOR", {})
-        m.setattr(lake_mod, "ERAS", {})
-        m.setattr(lake_mod, "ESQUEMA", {})
+        m.setattr(lake_mod, "contrato", lambda _id: antigo.from_toml(texto))
         converter.convert(raw, lake)
-    antigo = next((ds / f"ano={ano}" / f"mes={mes}").glob("*.parquet"))
-    assert "rendimento_liquido" in pl.read_parquet(antigo).columns
+    ano, mes = PERIODOS["2025-cabecalho-novo"]
+    gravado = next((ds / f"ano={ano}" / f"mes={mes}").glob("*.parquet"))
+    assert "nome_antigo" in pl.read_parquet(gravado).columns
 
     res = converter.convert(raw, lake)
     assert res.errors == [], res.errors
     assert res.skipped == 0
     for era, (a, m_) in PERIODOS.items():
-        pasta = ds / f"ano={a}" / f"mes={m_}"
-        arquivos = list(pasta.glob("*.parquet"))
+        arquivos = list((ds / f"ano={a}" / f"mes={m_}").glob("*.parquet"))
         assert len(arquivos) == 1, era
-        assert list(pl.read_parquet_schema(arquivos[0])) == list(ESQUEMA), era
+        assert list(pl.read_parquet_schema(arquivos[0])) == COLUNAS, era
 
 
 # --- perdas de valor em vários lotes -------------------------------------------------
@@ -465,31 +484,18 @@ def _muitas_linhas(raw: Path, linhas: int, a_cada: int) -> int:
     return ruins
 
 
-def test_contagem_de_perdas_e_exata_com_varios_lotes_em_paralelo(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def test_contagem_de_perdas_e_exata_em_arquivo_grande(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """O resolver zera `cast_failures` a cada `resolve()`: com lotes em paralelo e um
-    resolver só a contagem variava de rodada para rodada (perda sem aviso)."""
-    lotes: list[int] = []
-
-    class Contador(lake_mod.EraSchemaResolver):
-        def resolve(self, df, *a, **k):  # type: ignore[override]
-            lotes.append(df.height)
-            return super().resolve(df, *a, **k)
-
-    monkeypatch.setattr(lake_mod, "EraSchemaResolver", Contador)
+    """A contagem de ``cast_nulls`` é a do arquivo inteiro e igual em toda rodada."""
     raw = tmp_path / "raw"
-    ruins = _muitas_linhas(raw, 300_000, 2_500)
-    assert ruins == 120
-    for rodada in range(3):
-        lotes.clear()
+    ruins = _muitas_linhas(raw, 300_000, 25_000)
+    assert ruins == 12
+    for rodada in range(2):
         caplog.clear()
         res = converter.convert(raw, tmp_path / f"lake{rodada}")
         assert res.errors == [], res.errors
-        assert len(lotes) > 3, lotes  # a conversão passou por vários lotes
         assert len(res.warnings) == 1
-        assert f"total_liquido_r: {ruins}" in res.warnings[0], res.warnings
-        # um aviso agregado por arquivo, e nenhuma linha por lote do resolver
+        assert f"valor_total_liquido: {ruins}" in res.warnings[0], res.warnings
         avisos = [r for r in caplog.records if r.levelname == "WARNING"]
         assert [r.name for r in avisos] == [lake_mod.logger.name], avisos
-        assert f"total_liquido_r: {ruins}" in avisos[0].getMessage()

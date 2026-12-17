@@ -1,4 +1,13 @@
-"""Universal Hive Parquet Lake converter for transparencia-sp-fetcher."""
+"""Universal Hive Parquet Lake converter for transparencia-sp-fetcher.
+
+O Parquet é tipado (``quantilica.schema_version`` 2). O dataset ``remuneracao`` tem um
+contrato de colunas, empacotado em ``contratos/remuneracao.columns.toml`` e lido por
+:func:`contrato`: ele dá o nome de cada coluna do lake, casa com ela os cabeçalhos de
+todas as eras da fonte (``nome_na_fonte``) e diz como cada valor é lido (datas
+``DD/MM/AAAA``, reais com vírgula decimal e milhar com ponto). Uma coluna do arquivo
+que o contrato não declara é erro, e um valor que não converte, acima da tolerância
+do contrato, também.
+"""
 
 from __future__ import annotations
 
@@ -10,19 +19,20 @@ import re
 import shutil
 import subprocess
 import tempfile
-import threading
 import unicodedata
 import zipfile
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from functools import cache
+from importlib import resources
 from pathlib import Path, PurePosixPath
-from typing import Any
 
 try:
     import polars as pl
     from quantilica.analytics.lake import ConvertResult, LakeWriter, output_id
-    from quantilica.analytics.schema import EraSchemaResolver
+    from quantilica.analytics.schema import DataContract
     from quantilica.core.lake import (
+        SCHEMA_VERSION,
         DatasetDescriptor,
         Planned,
         composite_file_key,
@@ -36,10 +46,40 @@ except ImportError as exc:
         "--index https://index.quantilica.com/simple/"
     ) from exc
 
+from transparencia_sp_fetcher import __version__
+
 logger = logging.getLogger(__name__)
 
 SOURCE_ID = "transparencia-sp"
 DATASETS = ["remuneracao"]
+
+CONTRACTS_PACKAGE = "transparencia_sp_fetcher"
+CONTRACTS_DIR = "contratos"
+CONTRACT_SUFFIX = ".columns.toml"
+
+
+@cache
+def contrato(dataset_id: str) -> DataContract:
+    """Contrato de colunas empacotado de ``dataset_id`` (em cache).
+
+    O contrato é ``contratos/<dataset_id>.columns.toml`` dentro do pacote, lido por
+    :mod:`importlib.resources` para funcionar também a partir de um wheel.
+
+    Raises:
+        FileNotFoundError: O dataset não tem contrato empacotado.
+        ContratoInvalido: O contrato quebra as regras de um contrato tipado.
+    """
+    resource = (
+        resources.files(CONTRACTS_PACKAGE)
+        / CONTRACTS_DIR
+        / f"{dataset_id}{CONTRACT_SUFFIX}"
+    )
+    if not resource.is_file():
+        raise FileNotFoundError(
+            f"sem contrato de colunas empacotado para {dataset_id!r}"
+        )
+    return DataContract.from_toml(resource.read_text(encoding="utf-8"))
+
 
 #: Revisão do que o conversor grava, por dataset: sobe quando a mudança não toca o
 #: bruto, só o nome ou o tipo das colunas (ou o que vira saída). O ``LakeWriter``
@@ -47,19 +87,14 @@ DATASETS = ["remuneracao"]
 #: no build seguinte o que foi gravado com revisão menor (ausente vale 0), sem
 #: ``--force``. Dataset fora do mapa não declara revisão e nada muda para ele.
 #:
-#: 1: colunas harmonizadas entre as eras da fonte (esquema canônico, ``ESQUEMA``),
-#: texto sem espaços nas pontas e membro ``.txt`` repetido do ``.csv`` não lido.
+#: 1: colunas harmonizadas entre as eras da fonte, texto sem espaços nas pontas e
+#: membro ``.txt`` repetido do ``.csv`` não lido.
+#: 2: Parquet tipado pelo contrato de colunas (nomes descritivos, datas, ``decimal``).
 #: Mudar de novo nome, tipo ou conjunto de colunas pede subir o valor aqui.
 #:
 #: Atenção: ``remuneracao`` tem cerca de 1 milhão de linhas por mês e 14 anos de
 #: série; subir a revisão reconverte tudo no build seguinte, sem interruptor.
-REVISAO_DO_CONVERSOR: dict[str, int] = {"remuneracao": 1}
-
-
-def _norm_col(col_name: str) -> str:
-    s = unicodedata.normalize("NFKD", col_name)
-    s = s.encode("ascii", "ignore").decode("ascii")
-    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+REVISAO_DO_CONVERSOR: dict[str, int] = {"remuneracao": 2}
 
 
 class RarUnavailableError(RuntimeError):
@@ -379,26 +414,6 @@ def repair_ragged_csv(src: Path, dst: Path) -> int:
     return changed
 
 
-_MONETARY_TERMS = (
-    "remuneracao",
-    "salario",
-    "ferias",
-    "pagamentos",
-    "licenca",
-    "abono",
-    "redutor",
-    "total_liquido",
-    "liquido",
-    "bruto",
-    "descontos",
-)
-
-
-def _is_monetary(col: str) -> bool:
-    # eras antigas: TOTDOMES/TOTBRUTO/TOTLIQ (2012) e TOT*_FINAL (2013-2016)
-    return col.startswith("tot") or any(t in col for t in _MONETARY_TERMS)
-
-
 #: Cabeçalho das planilhas atuais (18 colunas), como o portal o publica
 #: (``remuneracao_2026-04``). Usado quando o membro vem **sem** cabeçalho.
 CABECALHO_ATUAL = (
@@ -447,153 +462,17 @@ def _headerless_columns(csv_path: Path) -> list[str] | None:
             f"CSV sem cabeçalho e com {len(first)} colunas (esperadas "
             f"{len(CABECALHO_ATUAL)}); nomes não inferíveis"
         )
-    return [_norm_col(c) for c in CABECALHO_ATUAL]
+    return list(CABECALHO_ATUAL)
 
 
-#: Esquema canônico do dataset: as colunas que o conjunto das eras da fonte reúne,
-#: com os nomes da era mais longa (2016-08 a 2025-06 e arquivo corrente). Todo
-#: Parquet sai com todas elas, na ordem abaixo, e com ``null`` tipado no que a era
-#: do arquivo não publica. Texto fica texto; só valor em reais é ``Float64``.
-ESQUEMA: dict[str, Any] = {
-    "nome": pl.String,
-    "cpf": pl.String,
-    "cargo": pl.String,
-    "orgao": pl.String,
-    "grupo": pl.String,
-    "situacao_funcional": pl.String,
-    "regime_de_contratacao": pl.String,
-    "jornada_de_trabalho": pl.String,
-    "referencia": pl.String,
-    "grau": pl.String,
-    "data_de_ingresso": pl.String,
-    "data_de_nomeacao_no_cargo": pl.String,
-    "remuneracao_do_mes": pl.Float64,
-    "remuneracao_do_mes_com_abono_e_redutor": pl.Float64,
-    "ferias_e_13o_salario": pl.Float64,
-    "pagamentos_eventuais": pl.Float64,
-    "licenca_premio_indenizada": pl.Float64,
-    "abono_permanencia_outras_indenizacoes": pl.Float64,
-    "redutor_salarial": pl.Float64,
-    "total_bruto": pl.Float64,
-    "total_liquido_r": pl.Float64,
-}
-
-#: Eras de cabeçalho da fonte: ``{coluna normalizada do arquivo: coluna do
-#: esquema}``. A era de um arquivo é a que casa com mais colunas dele (as eras não
-#: dividem coluna, salvo ``totliq_final``, que tem o mesmo destino nas duas); o
-#: arquivo que já usa os nomes canônicos (2016-08 a 2025-06) não precisa de era.
-#: A fonte não publica tabela de equivalência; ela vem do nome e dos valores por
-#: pessoa entre meses vizinhos. ``TOTDOMES`` e ``TOTMES_FINAL`` (até 2016-05) **não**
-#: são ``remuneracao_do_mes``: em 2016-05 x 2016-06, entre as pessoas com redutor,
-#: 94,5% têm ``TOTMES_FINAL = TOT_REMUN + TOT_AB_PERM + TOT_REDUTOR``, e
-#: ``TOT_REMUN`` (2016-06 em diante) é a remuneração do mês sem o abono e sem o
-#: redutor (em 2016-07 x 2016-08 é igual a ``REMUNERAÇÃO DO MÊS`` para 92,9% das
-#: pessoas com redutor). Eles vão para a coluna própria
-#: ``remuneracao_do_mes_com_abono_e_redutor``, e ``remuneracao_do_mes`` fica nula
-#: antes de 2016-06.
-ERAS: dict[str, dict[str, str]] = {
-    # 2012-06 a 2012-09 (RAR): seis colunas
-    "2012-totais": {
-        "totdomes": "remuneracao_do_mes_com_abono_e_redutor",
-        "totbruto": "total_bruto",
-        "totliq": "total_liquido_r",
-    },
-    # 2012-10 a 2016-05 (RAR): os mesmos três totais com sufixo ``_final``
-    "2012-totais-final": {
-        "totmes_final": "remuneracao_do_mes_com_abono_e_redutor",
-        "totbru_final": "total_bruto",
-        "totliq_final": "total_liquido_r",
-    },
-    # 2016-06 e 2016-07 (RAR): parcelas em cabeçalho abreviado, sem total bruto
-    "2016-parcelas": {
-        "tot_remun": "remuneracao_do_mes",
-        "tot_feria13": "ferias_e_13o_salario",
-        "tot_pgeven": "pagamentos_eventuais",
-        "tot_lic_pre": "licenca_premio_indenizada",
-        "tot_ab_perm": "abono_permanencia_outras_indenizacoes",
-        "tot_redutor": "redutor_salarial",
-        "totliq_final": "total_liquido_r",
-    },
-    # 2019-06 e 2019-09 a 2021-02 (RAR): a coluna ``SITUAÇÃO`` traz ATIVOS,
-    # APOSENTADOS e PENSIONISTAS, os valores que ``GRUPO`` passa a trazer depois
-    "2019-situacao": {"situacao": "grupo"},
-    # 2025-07 em diante (ZIP): cabeçalhos renomeados
-    "2025-cabecalho-novo": {
-        "remuneracao": "remuneracao_do_mes",
-        "ferias_13o": "ferias_e_13o_salario",
-        "licenca_premio": "licenca_premio_indenizada",
-        "abono_permanencia": "abono_permanencia_outras_indenizacoes",
-        "redutor": "redutor_salarial",
-        "rendimento_liquido": "total_liquido_r",
-    },
-    # Arquivo corrente: cabeçalhos próprios. ``SITUAÇÃO DE DESLIGAMENTO`` tem os
-    # mesmos valores e a mesma distribuição de ``SITUAÇÃO FUNCIONAL``.
-    "corrente": {
-        "situacao_de_desligamento": "situacao_funcional",
-        "jornada": "jornada_de_trabalho",
-        "ingresso": "data_de_ingresso",
-        "nomeacao": "data_de_nomeacao_no_cargo",
-    },
-}
-
-
-def _era_do_arquivo(colunas: Iterable[str]) -> dict[str, str]:
-    """Mapeamento da era que casa com mais colunas do arquivo (vazio se nenhuma).
-
-    Um destino que o arquivo já tem como coluna não é sobrescrito: a coluna de
-    origem fica como está (e sai como coluna extra), em vez de colidir.
-    """
-    cols = set(colunas)
-    melhor: dict[str, str] = {}
-    acertos = 0
-    for mapa in ERAS.values():
-        n = sum(1 for origem in mapa if origem in cols)
-        if n > acertos:
-            melhor, acertos = mapa, n
-    return {o: d for o, d in melhor.items() if o in cols and d not in cols}
-
-
-def _extra_dtype(nome: str) -> Any:
-    """Tipo de uma coluna que nenhuma era conhece: valor em reais ou texto."""
-    return pl.Float64 if _is_monetary(nome) else pl.String
-
-
-#: O resolver avisa a cada lote, por coluna (centenas de linhas por arquivo). Aqui
-#: o aviso é um só por arquivo, com o total (``_write_member``); o filtro cala o do
-#: resolver só na thread que está dentro de ``_resolver_calado``.
-_RESOLVER_LOG = "quantilica.analytics.schema"
-_calado = threading.local()
-
-
-class _SemAvisoPorLote(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not getattr(_calado, "ativo", False)
-
-
-logging.getLogger(_RESOLVER_LOG).addFilter(_SemAvisoPorLote())
-
-
-@contextmanager
-def _resolver_calado() -> Iterator[None]:
-    _calado.ativo = True
-    try:
-        yield
-    finally:
-        _calado.ativo = False
-
-
-def _member_frame(
-    csv_path: Path, perdas: dict[str, int] | None = None
-) -> pl.LazyFrame | None:
+def _member_frame(csv_path: Path) -> pl.LazyFrame | None:
     """Plano lazy (streaming) de um membro, ou ``None`` se só tiver cabeçalho.
 
-    Tudo é lido como texto, sem espaços nas pontas (texto em branco vira nulo).
-    As colunas da era do arquivo são levadas ao esquema canônico (``ESQUEMA``) pelo
-    ``EraSchemaResolver``, que também completa com ``null`` tipado o que a era não
-    publica e converte os valores em reais (``1.400,50``) para ``Float64``. Um valor
-    que não converte vira nulo e é somado em ``perdas`` (por coluna). Colunas que
-    nenhuma era conhece seguem com o nome normalizado (nada se descarta). Sem linha
-    de cabeçalho, a primeira linha é dado e os nomes são os atuais.
+    Tudo é lido como texto, com o cabeçalho cru da fonte, sem os espaços das pontas
+    (texto em branco vira nulo). O contrato de colunas (:func:`contrato`) casa o
+    cabeçalho de cada era com as colunas do lake, converte datas e valores em reais
+    e completa com nulo o que a era não publica; esta função só entrega o texto.
+    Sem linha de cabeçalho, a primeira linha é dado e os nomes são os atuais.
     """
     sem_cabecalho = _headerless_columns(csv_path)
     if sem_cabecalho is None:
@@ -609,61 +488,27 @@ def _member_frame(
             has_header=False,
             new_columns=sem_cabecalho,
         )
-    names = {c: _norm_col(c) for c in lf.collect_schema().names()}
-    lf = lf.rename(names)
-    colunas = list(names.values())
-
-    mapa = _era_do_arquivo(colunas)
-    destinos = {c: mapa.get(c, c) for c in colunas}
-    extras = {d: _extra_dtype(d) for d in destinos.values() if d not in ESQUEMA}
-    resolver = EraSchemaResolver({**ESQUEMA, **extras}, eras={"arquivo": mapa})
-    reais = {c for c, d in destinos.items() if resolver.schema[d] == pl.Float64}
-
-    exprs: list[pl.Expr] = []
-    for col in colunas:
-        txt = pl.col(col).str.strip_chars()
-        if col in reais:
-            # milhar com ponto e decimal com vírgula; o resolver faz o cast
-            txt = txt.str.replace_all(r"\.", "").str.replace(",", ".", literal=True)
-        exprs.append(
-            pl.when(txt.str.len_chars() == 0).then(None).otherwise(txt).alias(col)
-        )
-    lf = lf.with_columns(exprs)
-
-    def harmonizar(df: pl.DataFrame) -> tuple[pl.DataFrame, dict[str, int]]:
-        # Um resolver por chamada: o motor chama esta função em lotes paralelos e o
-        # ``cast_failures`` do resolver é zerado a cada ``resolve()``.
-        local = EraSchemaResolver(resolver.schema, eras=resolver.eras)
-        with _resolver_calado():
-            out = local.resolve(df, "arquivo")
-        ordem = [*ESQUEMA, *(c for c in out.columns if c not in ESQUEMA)]
-        return out.select(ordem), dict(local.cast_failures)
-
-    schema = harmonizar(lf.head(0).collect())[0].schema
-    soma = threading.Lock()
-
-    def por_lote(df: pl.DataFrame) -> pl.DataFrame:
-        out, falhas = harmonizar(df)
-        if perdas is not None and falhas:
-            with soma:
-                for coluna, n in falhas.items():
-                    perdas[coluna] = perdas.get(coluna, 0) + n
-        return out
-
-    # Sem pushdown: o resolver renomeia e cria colunas, e o otimizador (polars 1.x)
-    # poda da entrada as que não aparecem pelo nome no esquema de saída.
-    lf = lf.map_batches(
-        por_lote,
-        schema=schema,
-        streamable=True,
-        predicate_pushdown=False,
-        projection_pushdown=False,
-        slice_pushdown=False,
-    )
     # ``ano`` e ``mes`` são só a partição (``partitions=`` do ``write_polars``): como
     # coluna eles seriam descartados na gravação, depois de uma segunda avaliação do
     # plano inteiro só para conferir que valem o da partição.
-    return lf
+    return lf.with_columns(
+        pl.when(pl.col(c).str.strip_chars().str.len_chars() == 0)
+        .then(None)
+        .otherwise(pl.col(c).str.strip_chars())
+        .alias(c)
+        for c in lf.collect_schema().names()
+    )
+
+
+def _one_line(exc: BaseException, limit: int = 1200) -> str:
+    """Mensagem de erro em uma linha, para o erro de cast manter coluna e exemplos.
+
+    A mensagem do motor para um cast que falha lista as colunas nas linhas seguintes
+    à primeira; guardar só a primeira esconderia qual coluna quebrou.
+    """
+    partes = [linha.strip() for linha in str(exc).splitlines() if linha.strip()]
+    texto = " ".join(partes) if partes else repr(exc)
+    return texto if len(texto) <= limit else texto[: limit - 1] + "…"
 
 
 def _write_member(
@@ -678,11 +523,11 @@ def _write_member(
 ):
     """Escreve um membro; ``None`` se ele só tiver cabeçalho.
 
-    Valor em reais que não converte vira nulo; a contagem por coluna vai para
-    ``avisos`` (e não passa em silêncio).
+    Valor que não converte para o tipo do contrato, dentro da tolerância do contrato,
+    vira nulo; a contagem por coluna vai para ``avisos`` (e não passa em silêncio).
+    Acima da tolerância o motor falha com a coluna, a contagem e exemplos.
     """
-    perdas: dict[str, int] = {}
-    lf = _member_frame(csv_path, perdas)
+    lf = _member_frame(csv_path)
     if lf is None:
         return None
     written = writer.write_polars(
@@ -691,12 +536,14 @@ def _write_member(
         partitions=partitions,
         file_key_name=key,
         origin_outputs=origin_outputs,
+        contract=contrato("remuneracao"),
+        converter=f"transparencia-sp-fetcher {__version__}",
     )
-    if perdas:
-        detalhe = ", ".join(f"{c}: {n}" for c, n in sorted(perdas.items()))
+    if written.cast_nulls:
+        detalhe = ", ".join(f"{c}: {n}" for c, n in sorted(written.cast_nulls.items()))
         texto = (
-            f"{label or raw_file.name} em {raw_file.name}: valor que não é número "
-            f"ficou nulo ({detalhe})"
+            f"{label or raw_file.name} em {raw_file.name}: valor que não converte "
+            f"para o tipo da coluna ficou nulo ({detalhe})"
         )
         logger.warning("transparencia-sp: %s", texto)
         if avisos is not None:
@@ -901,6 +748,7 @@ class TransparenciaSpLakeConverter:
             alias="remuneracao",
             partition_keys=["ano", "mes"],
             partition_types=partition_types_for(["ano", "mes"]),
+            schema_version=SCHEMA_VERSION,
         )
         writer = _novo_writer(
             lake_path / self.source_id / "remuneracao",
@@ -939,8 +787,15 @@ class TransparenciaSpLakeConverter:
                 # cada Parquet declara a lista de saídas do arquivo
                 # (origin_outputs) e o pulo exige que todas existam, de modo que
                 # uma conversão interrompida ou um membro que falha reabre o arquivo.
-                if writer.origin_complete(raw_file):
-                    res.skipped += len(writer.origin_outputs(raw_file) or ()) or 1
+                versao = contrato("remuneracao").version
+                if writer.origin_complete(raw_file, contract_version=versao):
+                    res.skipped += (
+                        len(
+                            writer.origin_outputs(raw_file, contract_version=versao)
+                            or ()
+                        )
+                        or 1
+                    )
                     continue
                 kind = _container_kind(raw_file)
                 members = _member_names(raw_file, kind)
@@ -980,6 +835,7 @@ class TransparenciaSpLakeConverter:
                         partitions=partitions,
                         file_key_name=key,
                         origin_outputs=outputs,
+                        contract=contrato("remuneracao"),
                     ):
                         res.skipped += 1
                         continue
@@ -1024,7 +880,8 @@ class TransparenciaSpLakeConverter:
                         res.converted += 1
                 except Exception as exc:
                     res.errors.append(
-                        f"Erro ao converter {label} em {raw_file.name}: {exc}"
+                        f"Erro ao converter {label} em {raw_file.name}: "
+                        f"{_one_line(exc)}"
                     )
 
         return res

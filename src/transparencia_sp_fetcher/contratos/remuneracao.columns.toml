@@ -1,0 +1,158 @@
+# Contrato de colunas do dataset transparencia-sp/remuneracao.
+# Lido por transparencia_sp_fetcher.lake.contrato(); descreve os arquivos mensais do
+# Portal da Transparência do Estado de São Paulo (ponto e vírgula, valores em reais
+# com vírgula decimal, datas DD/MM/AAAA) e o Parquet tipado que o conversor grava.
+#
+# Cada conceito é uma só coluna em todas as eras do cabeçalho da fonte: os cabeçalhos
+# de cada era entram em nome_na_fonte. O que uma era não publica fica nulo.
+
+[dataset]
+id = "remuneracao"
+contract_version = 2
+colunas_extras = "erro"
+
+[[coluna]]
+nome = "nome_servidor"
+nome_na_fonte = ["NOME"]
+tipo = "string"
+descricao = "Nome completo do servidor, aposentado ou pensionista, como a fonte publica, sem os espaços de preenchimento das pontas."
+
+[[coluna]]
+nome = "cpf"
+nome_na_fonte = ["CPF"]
+tipo = "string"
+descricao = "CPF do servidor, parcialmente mascarado pela fonte (formato ***.999.999-**), exatamente como publicado. Só existe no arquivo corrente e a partir de 2026-06; nulo nos demais meses."
+
+[[coluna]]
+nome = "nome_cargo"
+nome_na_fonte = ["CARGO"]
+tipo = "string"
+descricao = "Cargo ou função atual do servidor conforme o cadastro funcional, como a fonte publica."
+
+[[coluna]]
+nome = "nome_orgao"
+nome_na_fonte = ["ORGAO", "ORGÃO", "ÓRGÃO"]
+tipo = "string"
+descricao = "Órgão ou entidade ao qual o servidor está vinculado, como a fonte publica (texto livre, sem código)."
+
+[[coluna]]
+nome = "grupo_funcional"
+nome_na_fonte = ["GRUPO", "SITUAÇÃO"]
+tipo = "string"
+descricao = "Grupo funcional: ATIVOS, APOSENTADOS e PENSIONISTAS até 2025-06; ATIVOS, APOSENTADO e PENSIONISTA de 2025-07 em diante, sem uniformizar a grafia. Vem do cabeçalho SITUAÇÃO em 2019-06 e de 2019-09 a 2021-02 (os mesmos valores); nulo de 2012-06 a 2019-05, em 2019-07 e 2019-08 e de 2021-03 a 2021-05, sem a coluna."
+
+[[coluna]]
+nome = "situacao_funcional"
+nome_na_fonte = ["SITUAÇÃO FUNCIONAL", "SITUAÇÃO DE DESLIGAMENTO"]
+tipo = "string"
+descricao = "Situação funcional do servidor no órgão (por exemplo, EM EXERCICIO NORMAL DE TRABALHO, APOSENTADORIA). O cabeçalho SITUAÇÃO DE DESLIGAMENTO, do arquivo corrente e de 2026-06 em diante, traz os mesmos valores. Só existe de 2025-07 em diante; nulo antes e em parte das linhas."
+
+[[coluna]]
+nome = "regime_contratacao"
+nome_na_fonte = ["REGIME DE CONTRATAÇÃO"]
+tipo = "string"
+descricao = "Regime jurídico ao qual o servidor está vinculado (por exemplo, TITULAR DE CARGO EFETIVO, ADMITIDO C.L.T.). Só existe de 2025-07 em diante; nulo antes e em parte das linhas."
+
+[[coluna]]
+nome = "jornada_trabalho"
+nome_na_fonte = ["JORNADA DE TRABALHO", "JORNADA"]
+tipo = "string"
+descricao = "Carga horária informada pelo órgão, em texto com zeros à esquerda (por exemplo, 40, 08, 00), como a fonte publica. Só existe de 2025-07 em diante; nulo antes."
+
+[[coluna]]
+nome = "referencia_salarial"
+nome_na_fonte = ["REFERENCIA", "REFERÊNCIA"]
+tipo = "string"
+descricao = "Referência salarial do cargo atual, em texto com zeros à esquerda (por exemplo, 0000000001). Só existe de 2025-07 em diante; nulo antes e na maior parte das linhas."
+
+[[coluna]]
+nome = "grau"
+nome_na_fonte = ["GRAU"]
+tipo = "string"
+descricao = "Grau do cargo atual (por exemplo, C, M, 1), como a fonte publica. Só existe de 2025-07 em diante; nulo antes e na maior parte das linhas."
+
+[[coluna]]
+nome = "data_ingresso"
+nome_na_fonte = ["DATA DE INGRESSO", "INGRESSO"]
+tipo = "date"
+formato = "dmy"
+descricao = "Data em que o servidor ingressou no serviço público estadual. Só existe de 2025-07 em diante; nulo antes e em parte das linhas."
+
+[[coluna]]
+nome = "data_nomeacao_cargo"
+nome_na_fonte = ["DATA DE NOMEAÇÃO NO CARGO", "NOMEAÇÃO", "NOMEACAO"]
+tipo = "date"
+formato = "dmy"
+descricao = "Data de nomeação do servidor no cargo atual. Só existe de 2025-07 em diante; nulo antes e em parte das linhas."
+
+[[coluna]]
+nome = "valor_remuneracao_mes"
+nome_na_fonte = ["REMUNERAÇÃO DO MÊS", "REMUNERAÇÃO", "TOT_REMUN"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Remuneração do mês, sem o abono de permanência e sem o redutor, que têm coluna própria. Vem de TOT_REMUN em 2016-06 e 2016-07; nulo antes de 2016-06, quando a fonte publicava só os totais da série antiga."
+
+[[coluna]]
+nome = "valor_remuneracao_mes_com_abono_e_redutor"
+nome_na_fonte = ["TOTDOMES", "TOTMES_FINAL"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Total do mês da série antiga (2012-06 a 2016-05): inclui o abono de permanência e já vem descontado do redutor do teto, por isso não é a remuneração do mês. A fonte não define o campo; nulo a partir de 2016-06."
+
+[[coluna]]
+nome = "valor_ferias_13o_salario"
+nome_na_fonte = ["FÉRIAS E 13º SALÁRIO", "FÉRIAS/13º", "TOT_FERIA13"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Parcelas de férias, com acréscimos e abono, e de 13º salário, com antecipações. Vem de TOT_FERIA13 em 2016-06 e 2016-07; nulo antes de 2016-06."
+
+[[coluna]]
+nome = "valor_pagamentos_eventuais"
+nome_na_fonte = ["PAGAMENTOS EVENTUAIS", "TOT_PGEVEN"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Pagamentos eventuais, como bonificação por resultados, participação nos resultados, pagamentos atrasados e correção monetária. Vem de TOT_PGEVEN em 2016-06 e 2016-07; nulo antes de 2016-06."
+
+[[coluna]]
+nome = "valor_licenca_premio_indenizada"
+nome_na_fonte = ["LICENÇA PRÊMIO INDENIZADA", "LICENÇA PRÊMIO", "TOT_LIC_PRE"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Parcelas remuneratórias da licença prêmio indenizada. Vem de TOT_LIC_PRE em 2016-06 e 2016-07; nulo antes de 2016-06."
+
+[[coluna]]
+nome = "valor_abono_permanencia_outras_indenizacoes"
+nome_na_fonte = ["ABONO PERMANÊNCIA & OUTRAS INDENIZAÇÕES", "ABONO PERMANÊNCIA", "TOT_AB_PERM"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Abono de permanência e parcelas de caráter indenizatório (auxílio transporte, ajuda de custo, auxílio alimentação, entre outras). Vem de TOT_AB_PERM em 2016-06 e 2016-07; nulo antes de 2016-06."
+
+[[coluna]]
+nome = "valor_redutor_salarial"
+nome_na_fonte = ["REDUTOR SALARIAL", "REDUTOR", "TOT_REDUTOR"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Valor do redutor salarial aplicado para cumprir o teto, como a fonte publica (sinal conforme a fonte). Vem de TOT_REDUTOR em 2016-06 e 2016-07; nulo antes de 2016-06."
+
+[[coluna]]
+nome = "valor_total_bruto"
+nome_na_fonte = ["TOTBRUTO", "TOTBRU_FINAL"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Total bruto da série antiga (2012-06 a 2016-05). A fonte não define o campo; nulo a partir de 2016-06."
+
+[[coluna]]
+nome = "valor_total_liquido"
+nome_na_fonte = ["TOTAL LIQUÍDO (R$)", "RENDIMENTO LÍQUIDO", "TOTLIQ", "TOTLIQ_FINAL"]
+tipo = "decimal(18,2)"
+separador_decimal = ","
+unidade = "R$"
+descricao = "Remuneração líquida do mês: valor após as deduções obrigatórias e os demais descontos. Presente em todas as eras (TOTLIQ e TOTLIQ_FINAL na série antiga, RENDIMENTO LÍQUIDO de 2025-07 a 2026-05)."

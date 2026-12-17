@@ -20,11 +20,11 @@ from transparencia_sp_fetcher.lake import converter
 from .rar_fixture import make_rar4
 
 CSV = (
-    "Nome;Cargo;Orgao;Remuneracao Basica;Total Liquido\n"
+    "Nome;Cargo;Orgao;Remuneracao do Mes;Total Liquido (R$)\n"
     "FULANO;ANALISTA;FAZENDA;1.400,50;1.200,00\n"
     "BELTRANO;AUDITOR;FAZENDA;3.250,00;2.800,00\n"
 )
-SO_CABECALHO = "Nome;Cargo;Orgao;Remuneracao Basica;Total Liquido\n"
+SO_CABECALHO = "Nome;Cargo;Orgao;Remuneracao do Mes;Total Liquido (R$)\n"
 
 
 def _sidecar(path: Path) -> None:

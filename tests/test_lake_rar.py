@@ -67,11 +67,13 @@ def test_rar_multimembro_streaming_chave_composta(tmp_path: Path) -> None:
     assert not check_dataset(ds)
     df = pl.read_parquet(list((ds / "ano=2013" / "mes=2").glob("*.parquet")))
     assert df.height == 4
-    assert "JOÃO DA SILVA" in df["nome"].to_list()  # latin-1 estrito, sem U+FFFD
-    assert df["remuneracao_do_mes_com_abono_e_redutor"][0] == 1400.50
-    assert df["remuneracao_do_mes"][0] is None  # a era não tem a remuneração pura
-    assert df["total_bruto"][0] == 1600.00
-    assert df["total_liquido_r"][1] == 2800.00
+    assert (
+        "JOÃO DA SILVA" in df["nome_servidor"].to_list()
+    )  # latin-1 estrito, sem U+FFFD
+    assert df["valor_remuneracao_mes_com_abono_e_redutor"][0] == 1400.50
+    assert df["valor_remuneracao_mes"][0] is None  # a era não tem a remuneração pura
+    assert df["valor_total_bruto"][0] == 1600.00
+    assert df["valor_total_liquido"][1] == 2800.00
     # reconversão: nada novo, os dois membros contam como já convertidos
     res2 = converter.convert(raw.parent, lk)
     assert (res2.converted, res2.skipped, res2.errors) == (0, 2, [])
@@ -109,19 +111,19 @@ def test_rar_sem_libarchive_erro_claro(
 
 def test_zip_multimembro_nao_perde_linhas(tmp_path: Path) -> None:
     raw, lk, ds = _lake(tmp_path)
-    csv = "Nome;Total Liquido\nA;1.000,00\nB;2.000,00\n"
+    csv = "Nome;Total Liquido (R$)\nA;1.000,00\nB;2.000,00\n"
     with zipfile.ZipFile(raw / "remuneracao_2024-06@20261101.zip", "w") as zf:
         zf.writestr("parte1.txt", csv.encode("utf-8-sig"))
         zf.writestr("parte2.txt", csv.replace("A;", "C;").encode("utf-8-sig"))
     res = converter.convert(raw.parent, lk)
     assert res.converted == 2 and not res.errors
     df = pl.read_parquet(list((ds / "ano=2024" / "mes=6").glob("*.parquet")))
-    assert sorted(df["nome"].to_list()) == ["A", "B", "B", "C"]
+    assert sorted(df["nome_servidor"].to_list()) == ["A", "B", "B", "C"]
 
 
 def test_byte_invalido_vira_erro_sem_replace(tmp_path: Path) -> None:
     raw, lk, _ = _lake(tmp_path)
-    bad = "Nome;Total Liquido\nJÃO;1,00\n".encode() + b"\x81\x8d\n"
+    bad = "Nome;Total Liquido (R$)\nJÃO;1,00\n".encode() + b"\x81\x8d\n"
     (raw / "remuneracao_2024-07@20261101.csv").write_bytes(bad)
     res = converter.convert(raw.parent, lk)
     assert res.converted == 0 and res.errors
@@ -283,8 +285,8 @@ def test_rar_via_7zip_converte_ate_parquet(
     assert not check_dataset(ds)
     df = pl.read_parquet(list((ds / "ano=2012" / "mes=6").glob("*.parquet")))
     assert df.height == 4
-    assert "JOÃO DA SILVA" in df["nome"].to_list()
-    assert df["remuneracao_do_mes_com_abono_e_redutor"][0] == 1400.50
+    assert "JOÃO DA SILVA" in df["nome_servidor"].to_list()
+    assert df["valor_remuneracao_mes_com_abono_e_redutor"][0] == 1400.50
     listing, *extractions = fake.calls
     assert listing[1:5] == ["l", "-slt", "-ba", "-sccUTF-8"]
     # cada membro é aberto duas vezes: a conferência de "só cabeçalho", que

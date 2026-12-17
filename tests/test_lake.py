@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import zipfile
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
@@ -39,9 +41,9 @@ def test_convert_remuneracao_csv_and_zip(tmp_path: Path) -> None:
 
     # Synthetic SP Transparency Portal CSV content
     csv_content = (
-        "Nome;Cargo;Orgao;Remuneracao Basica;Total Liquido;Descontos\n"
-        "FULANO DE TAL;ANALISTA;SECRETARIA DA FAZENDA;1.400,50;1.200,00;200,50\n"
-        "BELTRANO DA SILVA;AUDITOR;SECRETARIA DA FAZENDA;3.250,00;2.800,00;450,00\n"
+        "Nome;Cargo;Orgao;Remuneração do Mês;Redutor Salarial;Total Líquido (R$)\n"
+        "FULANO DE TAL;ANALISTA;SECRETARIA DA FAZENDA;1.400,50;-200,50;1.200,00\n"
+        "BELTRANO DA SILVA;AUDITOR;SECRETARIA DA FAZENDA;3.250,00;-450,00;2.800,00\n"
     )
 
     # 1. Standalone CSV with YYYY-MM in filename
@@ -75,12 +77,12 @@ def test_convert_remuneracao_csv_and_zip(tmp_path: Path) -> None:
     parquet_may = list(p_may.glob("*.parquet"))[0]
     df = pl.read_parquet(parquet_may)
     assert df.height == 2
-    assert "remuneracao_basica" in df.columns
-    assert "total_liquido" in df.columns
-    assert "descontos" in df.columns
-    assert df["remuneracao_basica"][0] == 1400.50
-    assert df["total_liquido"][0] == 1200.00
-    assert df["descontos"][0] == 200.50
+    assert "valor_remuneracao_mes" in df.columns
+    assert "valor_total_liquido" in df.columns
+    assert "valor_redutor_salarial" in df.columns
+    assert df["valor_remuneracao_mes"][0] == Decimal("1400.50")
+    assert df["valor_total_liquido"][0] == Decimal("1200.00")
+    assert df["valor_redutor_salarial"][0] == Decimal("-200.50")
 
 
 def test_dicionario_nao_e_serie_mensal(tmp_path: Path) -> None:
@@ -100,7 +102,7 @@ def test_linha_com_campos_a_mais_vai_para_a_ultima_coluna(tmp_path: Path) -> Non
     raw = tmp_path / "raw" / "remuneracao"
     raw.mkdir(parents=True)
     txt = (
-        "Nome;Cargo;Total Liquido;Observacao\n"
+        "Nome;Cargo;TOTLIQ;Orgao\n"
         "FULANO;ANALISTA;1.000,00;ok\n"
         "BELTRANO;AUDITOR;2.000,00;texto;com;separador\n"
         'CICLANO;"MEDICO; PLANTAO";3.000,00;"aspas; ok"\n'
@@ -115,15 +117,22 @@ def test_linha_com_campos_a_mais_vai_para_a_ultima_coluna(tmp_path: Path) -> Non
     assert check_dataset(ds) == []
     df = pl.read_parquet(next((ds / "ano=2026" / "mes=5").glob("*.parquet")))
     assert df.height == 4
-    assert df["nome"].to_list() == ["FULANO", "BELTRANO", "CICLANO", "DEUTRANO"]
-    assert df["observacao"].to_list() == [
+    assert df["nome_servidor"].to_list() == [
+        "FULANO",
+        "BELTRANO",
+        "CICLANO",
+        "DEUTRANO",
+    ]
+    assert df["nome_orgao"].to_list() == [
         "ok",
         "texto;com;separador",
         "aspas; ok",
         "ok",
     ]
-    assert df["cargo"][2] == "MEDICO; PLANTAO"
-    assert df["total_liquido"].to_list() == [1000.0, 2000.0, 3000.0, 4000.0]
+    assert df["nome_cargo"][2] == "MEDICO; PLANTAO"
+    assert df["valor_total_liquido"].to_list() == [
+        Decimal(v) for v in ("1000", "2000", "3000", "4000")
+    ]
 
 
 _CABECALHO = (
@@ -161,13 +170,16 @@ def test_csv_sem_cabecalho_usa_nomes_atuais_e_nao_perde_linha(tmp_path: Path) ->
     res, ds = _convert_zip(tmp_path, "RemuneracaoPensionistas.csv", texto)
     assert res.errors == [], res.errors
     df = pl.read_parquet(next((ds / "ano=2026" / "mes=5").glob("*.parquet")))
-    # nomes canônicos de todas as eras, e não os do cabeçalho de 2025-07
-    assert df.columns[:4] == ["nome", "cpf", "cargo", "orgao"]
+    # nomes do contrato, e não os do cabeçalho de 2025-07
+    assert df.columns[:4] == ["nome_servidor", "cpf", "nome_cargo", "nome_orgao"]
     assert "remuneracao" not in df.columns and "rendimento_liquido" not in df.columns
     assert all(c.strip() and "duplicated" not in c for c in df.columns)
     assert df.height == 4  # a primeira linha é registro, não cabeçalho
-    assert df["nome"][0] == "ANA FICTICIA DE TESTE"  # sem o preenchimento à direita
-    assert df["total_liquido_r"].to_list() == [1400.0, 1400.0, 2606.25, 2606.25]
+    assert df["nome_servidor"][0] == "ANA FICTICIA DE TESTE"  # sem o preenchimento
+    assert df["valor_total_liquido"].to_list() == [
+        Decimal(v) for v in ("1400.00", "1400.00", "2606.25", "2606.25")
+    ]
+    assert df["data_nomeacao_cargo"].to_list()[0] == date(2025, 6, 16)
 
 
 def test_csv_com_cabecalho_nao_muda(tmp_path: Path) -> None:
@@ -177,9 +189,9 @@ def test_csv_com_cabecalho_nao_muda(tmp_path: Path) -> None:
     assert res.errors == [], res.errors
     df = pl.read_parquet(next((ds / "ano=2026" / "mes=5").glob("*.parquet")))
     assert df.height == 2
-    assert df.columns[:4] == ["nome", "cpf", "cargo", "orgao"]
-    assert df["ferias_e_13o_salario"].to_list() == [0.0, 0.0]
-    assert df["regime_de_contratacao"].to_list() == ["BOLSISTA", None]
+    assert df.columns[:4] == ["nome_servidor", "cpf", "nome_cargo", "nome_orgao"]
+    assert df["valor_ferias_13o_salario"].to_list() == [Decimal("0.00")] * 2
+    assert df["regime_contratacao"].to_list() == ["BOLSISTA", None]
 
 
 def test_csv_sem_cabecalho_de_outra_largura_da_erro(tmp_path: Path) -> None:
