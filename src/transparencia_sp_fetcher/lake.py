@@ -101,9 +101,7 @@ def nomes_novos_presentes(arquivos: Iterable[Path]) -> set[tuple[str, str]]:
     return presentes
 
 
-def superado_por_nome_novo(
-    relative: Path, presentes: set[tuple[str, str]]
-) -> bool:
+def superado_por_nome_novo(relative: Path, presentes: set[tuple[str, str]]) -> bool:
     """Se o arquivo legado já tem o equivalente no caminho novo."""
     if len(relative.parts) != 2 or relative.parts[0] not in PASTAS:
         return False
@@ -113,6 +111,7 @@ def superado_por_nome_novo(
 def _e_auxiliar(path: Path) -> bool:
     """Arquivo de documentação (pasta ``_documentacao/`` ou nome auxiliar)."""
     return "_documentacao" in path.parts or _is_auxiliary(path.name)
+
 
 CONTRACTS_PACKAGE = "transparencia_sp_fetcher"
 CONTRACTS_DIR = "contratos"
@@ -852,9 +851,7 @@ class TransparenciaSpLakeConverter:
 
         # Gather active raw files
         all_raw_files = _arquivos_brutos(input_path)
-        novos = nomes_novos_presentes(
-            f.relative_to(input_path) for f in all_raw_files
-        )
+        novos = nomes_novos_presentes(f.relative_to(input_path) for f in all_raw_files)
         active_files = select_current(all_raw_files)
 
         for raw_file in active_files:

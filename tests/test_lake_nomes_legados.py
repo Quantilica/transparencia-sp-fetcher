@@ -52,9 +52,7 @@ def test_inventory_deduplica_legado_e_documentacao(tmp_path: Path) -> None:
     _zip(raw / "remuneracao-historico" / "remuneracao-historico_2023-04@20260521.zip")
     _toque(raw / "rar" / "remuneracao_rar_2012-06@20130805.rar")
     _toque(
-        raw
-        / "remuneracao-derivados"
-        / "remuneracao-derivados_2012-06@20240903.parquet"
+        raw / "remuneracao-derivados" / "remuneracao-derivados_2012-06@20240903.parquet"
     )
     _toque(raw / "_documentacao" / "qualquer_nota.pdf")
 

@@ -43,9 +43,7 @@ _REGRAS: dict[str, tuple[re.Pattern[str], str]] = {
         "remuneracao-corrente",
     ),
     "historico": (
-        re.compile(
-            rf"^remuneracao_{_PERIODO}{_CARIMBO}\.(?P<ext>zip)$", re.IGNORECASE
-        ),
+        re.compile(rf"^remuneracao_{_PERIODO}{_CARIMBO}\.(?P<ext>zip)$", re.IGNORECASE),
         "remuneracao-historico",
     ),
     "rar": (
