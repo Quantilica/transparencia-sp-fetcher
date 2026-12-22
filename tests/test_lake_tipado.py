@@ -146,8 +146,13 @@ def test_nomes_e_tipos_do_parquet_sao_os_do_contrato(tmp_path: Path) -> None:
     assert (result.converted, result.skipped, result.errors) == (1, 0, [])
     [parquet] = _parquets(lake)
     schema = pq.read_schema(parquet)
-    assert {f.name: str(f.type) for f in schema} == TIPOS_ESPERADOS
-    assert schema.names == list(TIPOS_ESPERADOS)  # ordem do contrato
+    esperado_presente = {
+        k: v
+        for k, v in TIPOS_ESPERADOS.items()
+        if k not in ("valor_remuneracao_mes_com_abono_e_redutor", "valor_total_bruto")
+    }
+    assert {f.name: str(f.type) for f in schema} == esperado_presente
+    assert schema.names == list(esperado_presente)  # ordem do contrato
     for f in schema:
         assert not pa.types.is_large_string(f.type), f.name
         assert not pa.types.is_null(f.type), f.name
@@ -170,8 +175,8 @@ def test_valores_lidos(tmp_path: Path) -> None:
     assert primeira["cpf"] == "***.337.308-**"  # exatamente como a fonte publica
     assert primeira["jornada_trabalho"] == "08"  # zeros à esquerda
     assert primeira["referencia_salarial"] == "0000000001"
-    assert primeira["valor_remuneracao_mes_com_abono_e_redutor"] is None
-    assert primeira["valor_total_bruto"] is None
+    assert "valor_remuneracao_mes_com_abono_e_redutor" not in primeira
+    assert "valor_total_bruto" not in primeira
     assert segunda["valor_remuneracao_mes"] == Decimal("12345.67")
     assert segunda["valor_redutor_salarial"] == Decimal("0.64")  # ",64"
     assert segunda["valor_total_liquido"] == Decimal("999999.99")
@@ -222,7 +227,12 @@ def test_cabecalho_em_outra_caixa_e_sem_acento_ainda_casa(tmp_path: Path) -> Non
 
     assert result.errors == [], result.errors
     [parquet] = _parquets(lake)
-    assert pq.read_schema(parquet).names == list(TIPOS_ESPERADOS)
+    esperado_presente = [
+        k
+        for k in TIPOS_ESPERADOS
+        if k not in ("valor_remuneracao_mes_com_abono_e_redutor", "valor_total_bruto")
+    ]
+    assert pq.read_schema(parquet).names == esperado_presente
 
 
 def test_data_impossivel_acima_da_tolerancia_falha_com_a_coluna(

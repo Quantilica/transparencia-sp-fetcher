@@ -129,20 +129,24 @@ def test_toda_era_sai_com_as_mesmas_colunas_tipos_e_nomes(tmp_path: Path) -> Non
     assert res.converted == len(CABECALHOS)
     assert not check_dataset(lake / SOURCE_ID / "remuneracao")
 
+    from quantilica.analytics.lake_tipos import match_columns
+
     for era in CABECALHOS:
         df = _lido(lake, era)
-        # `ano` e `mes` são a partição (a coluna igual a ela não é gravada)
-        assert df.columns == COLUNAS, era
-        assert dict(df.schema) == TIPOS, era
-        # TOTDOMES e TOTMES_FINAL incluem o abono e o redutor: coluna própria, e a
-        # remuneração do mês pura só existe de 2016-06 em diante
+        # `ano` e `mes` são a partição; colunas ausentes na era são omitidas
+        m = match_columns(contrato("remuneracao"), CABECALHOS[era].split(";"))
+        esperadas = [f.name for src, f in m.pairs if src is not None]
+        assert df.columns == esperadas, era
+        assert dict(df.schema) == {c: TIPOS[c] for c in esperadas}, era
         antiga = era in ("2012-totais", "2012-totais-final")
-        assert df["valor_remuneracao_mes"].to_list() == [
-            None if antiga else D("1400.50")
-        ], era
-        assert df["valor_remuneracao_mes_com_abono_e_redutor"].to_list() == [
-            D("1400.50") if antiga else None
-        ], era
+        if antiga:
+            assert "valor_remuneracao_mes" not in df.columns, era
+            assert df["valor_remuneracao_mes_com_abono_e_redutor"].to_list() == [
+                D("1400.50")
+            ], era
+        else:
+            assert df["valor_remuneracao_mes"].to_list() == [D("1400.50")], era
+            assert "valor_remuneracao_mes_com_abono_e_redutor" not in df.columns, era
         assert df["nome_servidor"].to_list() == ["ANA TESTE"], era
 
     # o mesmo conteúdo, em cada era, no mesmo nome de coluna
@@ -159,15 +163,15 @@ def test_toda_era_sai_com_as_mesmas_colunas_tipos_e_nomes(tmp_path: Path) -> Non
     ]
     assert parcelas["valor_redutor_salarial"].to_list() == [D("-50.00")]
     assert parcelas["valor_total_liquido"].to_list() == [D("1200.25")]
-    assert parcelas["valor_total_bruto"].to_list() == [None]  # a era não publica
+    assert "valor_total_bruto" not in parcelas.columns  # a era não publica
     # `SITUAÇÃO` de 2019 a 2021 tem os valores de `GRUPO`
     situacao = _lido(lake, "2019-situacao")
     assert situacao["grupo_funcional"].to_list() == ["ATIVOS"]
-    assert situacao["situacao_funcional"].to_list() == [None]
+    assert "situacao_funcional" not in situacao.columns
     novo = _lido(lake, "2025-cabecalho-novo")
     assert novo["valor_total_liquido"].to_list() == [D("1200.25")]
     assert novo["situacao_funcional"].to_list() == ["EM EXERCICIO"]
-    assert novo["cpf"].to_list() == [None]
+    assert "cpf" not in novo.columns
     assert novo["data_ingresso"].to_list() == [date(2025, 6, 16)]
     corrente = _lido(lake, "corrente")
     assert corrente["cpf"].to_list() == ["***.123.456-**"]  # mascarado, como veio
@@ -181,10 +185,9 @@ def test_o_dataset_une_as_eras_sem_colunas_a_mais(tmp_path: Path) -> None:
     raw, lake = tmp_path / "raw", tmp_path / "lake"
     _bruto_de_todas_as_eras(raw)
     assert converter.convert(raw, lake).errors == []
-    todos = pl.read_parquet(
-        lake / SOURCE_ID / "remuneracao" / "**" / "*.parquet", hive_partitioning=False
-    )
-    assert todos.columns == COLUNAS
+    arquivos = sorted((lake / SOURCE_ID / "remuneracao").rglob("*.parquet"))
+    todos = pl.concat([pl.read_parquet(p) for p in arquivos], how="diagonal")
+    assert set(todos.columns) == set(COLUNAS)
     assert todos.height == len(CABECALHOS)
 
 
@@ -455,10 +458,14 @@ def test_reconversao_troca_o_esquema_antigo_pelo_do_contrato(
     res = converter.convert(raw, lake)
     assert res.errors == [], res.errors
     assert res.skipped == 0
+    from quantilica.analytics.lake_tipos import match_columns
+
     for era, (a, m_) in PERIODOS.items():
         arquivos = list((ds / f"ano={a}" / f"mes={m_}").glob("*.parquet"))
         assert len(arquivos) == 1, era
-        assert list(pl.read_parquet_schema(arquivos[0])) == COLUNAS, era
+        m = match_columns(contrato("remuneracao"), CABECALHOS[era].split(";"))
+        esperadas = [f.name for src, f in m.pairs if src is not None]
+        assert list(pl.read_parquet_schema(arquivos[0])) == esperadas, era
 
 
 # --- perdas de valor em vários lotes -------------------------------------------------

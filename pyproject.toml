@@ -59,6 +59,9 @@ transparencia-sp = "transparencia_sp_fetcher.plugin:app"
 [project.entry-points."quantilica.lake"]
 transparencia-sp = "transparencia_sp_fetcher.lake:converter"
 
+[project.entry-points."quantilica.renomeacoes"]
+transparencia-sp = "transparencia_sp_fetcher.renomeacoes:renomear"
+
 
 [dependency-groups]
 dev = [

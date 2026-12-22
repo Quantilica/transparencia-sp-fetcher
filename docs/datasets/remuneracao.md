@@ -76,10 +76,11 @@ Relação nominal e remuneração mensal dos servidores e empregados públicos d
 
 ## Origem e coleta
 
-- **Série antiga:** `https://www.transparencia.sp.gov.br/PortalTransparencia-Report/historico/remuneracao_<Mês>_<AAAA>.rar`, um RAR por mês de 2012-06 a 2023-03. No bruto: `remuneracao_rar_<AAAA-MM>@<AAAAMMDD>.rar`. Ler RAR exige o extra `rar` do pacote e a biblioteca `libarchive` do sistema.
-- **Histórico:** ZIP mensal baixado de `https://www.transparencia.sp.gov.br/Remuneracao/downloadhistorico`. No bruto: `remuneracao_<AAAA-MM>@<AAAAMMDD>.zip`.
-- **Corrente:** `https://www.transparencia.sp.gov.br/Remuneracao/Download?arquivo=Remuneracao.csv`. No bruto: `remuneracao_corrente@<AAAAMMDD>.csv`; o arquivo não traz coluna de mês de referência, por isso o fetcher usa o mês da data de coleta (`Last-Modified`) como partição.
-- **Dicionário:** planilha Excel do portal, guardada no bruto como `dicionario_remuneracao@<AAAAMMDD>.xlsx` e não convertida; o conversor ignora esse arquivo e arquivos "leia-me".
+- **Série antiga:** `https://www.transparencia.sp.gov.br/PortalTransparencia-Report/historico/remuneracao_<Mês>_<AAAA>.rar`, um RAR por mês de 2012-06 a 2023-03. No bruto: `remuneracao-rar/remuneracao-rar_<AAAA-MM>@<AAAAMMDD>.rar`. Ler RAR exige o extra `rar` do pacote e a biblioteca `libarchive` do sistema.
+- **Histórico:** ZIP mensal baixado de `https://www.transparencia.sp.gov.br/Remuneracao/downloadhistorico`. No bruto: `remuneracao-historico/remuneracao-historico_<AAAA-MM>@<AAAAMMDD>.zip`.
+- **Corrente:** `https://www.transparencia.sp.gov.br/Remuneracao/Download?arquivo=Remuneracao.csv`. No bruto: `remuneracao-corrente/remuneracao-corrente@<AAAAMMDD>.csv`; o arquivo não traz coluna de mês de referência, por isso o fetcher usa o mês da data de coleta (`Last-Modified`) como partição.
+- **Dicionário:** planilha Excel do portal, guardada no bruto como `_documentacao/dicionario_remuneracao@<AAAAMMDD>.xlsx` e não convertida; o conversor ignora arquivos em `_documentacao/` e arquivos "leia-me".
+- **Acervo derivado (Parquet antigo):** arquivos históricos em `remuneracao-derivados/remuneracao-derivados_<AAAA-MM>@<AAAAMMDD>.parquet`, marcados como `gemeo` no inventário quando o contêiner do mesmo mês existe.
 - Cada ZIP ou RAR pode conter mais de um arquivo; o conversor lê os `.csv` e `.txt` e identifica o tipo de contêiner pela assinatura do arquivo, não pela extensão.
 
 ## Conteúdo

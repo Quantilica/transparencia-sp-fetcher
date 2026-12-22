@@ -71,7 +71,7 @@ def test_rar_multimembro_streaming_chave_composta(tmp_path: Path) -> None:
         "JOÃO DA SILVA" in df["nome_servidor"].to_list()
     )  # latin-1 estrito, sem U+FFFD
     assert df["valor_remuneracao_mes_com_abono_e_redutor"][0] == 1400.50
-    assert df["valor_remuneracao_mes"][0] is None  # a era não tem a remuneração pura
+    assert "valor_remuneracao_mes" not in df.columns  # ausente nessa era
     assert df["valor_total_bruto"][0] == 1600.00
     assert df["valor_total_liquido"][1] == 2800.00
     # reconversão: nada novo, os dois membros contam como já convertidos

@@ -36,6 +36,7 @@ try:
         DatasetDescriptor,
         Planned,
         composite_file_key,
+        file_key,
         partition_types_for,
         select_current,
     )
@@ -47,11 +48,71 @@ except ImportError as exc:
     ) from exc
 
 from transparencia_sp_fetcher import __version__
+from transparencia_sp_fetcher.renomeacoes import PASTAS, renomear
 
 logger = logging.getLogger(__name__)
 
 SOURCE_ID = "transparencia-sp"
 DATASETS = ["remuneracao"]
+PARTES: dict[str, list[str]] = {
+    "remuneracao": [
+        "remuneracao-corrente",
+        "remuneracao-historico",
+        "remuneracao-rar",
+        "remuneracao-derivados",
+    ]
+}
+
+# REMOVER o bloco de nomes legados abaixo (``_PASTAS_NOVAS``,
+# ``_identidade_transicao``, ``nomes_novos_presentes``, ``superado_por_nome_novo``
+# e seus usos em ``inventory`` e ``convert``) e ``tests/test_lake_nomes_legados.py``
+# quando o bruto de toda instalação estiver renomeado pela regra de ``renomeacoes``.
+_PASTAS_NOVAS = frozenset(PASTAS.values())
+
+
+def _identidade_transicao(relative: Path) -> tuple[str, str] | None:
+    """``(pasta_nova, file_key)`` para deduplicar nomes legados e novos na troca."""
+    partes = relative.parts
+    if len(partes) != 2:
+        return None
+    pasta, nome = partes
+    if pasta in _PASTAS_NOVAS:
+        return pasta, file_key(nome).lower()
+    if pasta not in PASTAS:
+        return None
+    try:
+        novo = renomear("/".join((SOURCE_ID, pasta, nome)))
+    except ValueError:
+        return None
+    if novo is None:
+        return None
+    _, nova_pasta, nome_novo = novo.split("/")
+    return nova_pasta, file_key(nome_novo).lower()
+
+
+def nomes_novos_presentes(arquivos: Iterable[Path]) -> set[tuple[str, str]]:
+    """Identidades dos arquivos já presentes nas pastas novas."""
+    presentes: set[tuple[str, str]] = set()
+    for rel in arquivos:
+        if len(rel.parts) == 2 and rel.parts[0] in _PASTAS_NOVAS:
+            ident = _identidade_transicao(rel)
+            if ident is not None:
+                presentes.add(ident)
+    return presentes
+
+
+def superado_por_nome_novo(
+    relative: Path, presentes: set[tuple[str, str]]
+) -> bool:
+    """Se o arquivo legado já tem o equivalente no caminho novo."""
+    if len(relative.parts) != 2 or relative.parts[0] not in PASTAS:
+        return False
+    return _identidade_transicao(relative) in presentes
+
+
+def _e_auxiliar(path: Path) -> bool:
+    """Arquivo de documentação (pasta ``_documentacao/`` ou nome auxiliar)."""
+    return "_documentacao" in path.parts or _is_auxiliary(path.name)
 
 CONTRACTS_PACKAGE = "transparencia_sp_fetcher"
 CONTRACTS_DIR = "contratos"
@@ -726,20 +787,23 @@ class TransparenciaSpLakeConverter:
         if not input_path.is_dir():
             return []
         arquivos = _arquivos_brutos(input_path)
+        novos = nomes_novos_presentes(f.relative_to(input_path) for f in arquivos)
         vigentes = set(select_current(arquivos))
         meses_com_conteiner = {
             period
             for f in vigentes
             if f.suffix.lower() in _DATA_SUFFIXES
-            and not _is_auxiliary(f.name)
+            and not _e_auxiliar(f.relative_to(input_path))
+            and not superado_por_nome_novo(f.relative_to(input_path), novos)
             and (period := _extract_year_month(f.name)) is not None
         }
         planned: list[Planned] = []
         for f in arquivos:
+            rel = f.relative_to(input_path)
             suffix = f.suffix.lower()
-            if _is_auxiliary(f.name):
+            if _e_auxiliar(rel):
                 planned.append(Planned(f, skip_reason="nao_tabular"))
-            elif f not in vigentes:
+            elif superado_por_nome_novo(rel, novos) or f not in vigentes:
                 planned.append(Planned(f, skip_reason="superado"))
             elif suffix == ".parquet" and _derivado_de_mes_convertido(
                 f, meses_com_conteiner
@@ -787,12 +851,19 @@ class TransparenciaSpLakeConverter:
         )
 
         # Gather active raw files
-        all_raw_files = [f for f in input_path.rglob("*") if f.is_file()]
+        all_raw_files = _arquivos_brutos(input_path)
+        novos = nomes_novos_presentes(
+            f.relative_to(input_path) for f in all_raw_files
+        )
         active_files = select_current(all_raw_files)
 
         for raw_file in active_files:
-            if _is_auxiliary(raw_file.name):
+            rel = raw_file.relative_to(input_path)
+            if _e_auxiliar(rel):
                 logger.info("transparencia-sp: %s e auxiliar; nao convertido", raw_file)
+                res.skipped += 1
+                continue
+            if superado_por_nome_novo(rel, novos):
                 res.skipped += 1
                 continue
             period = _extract_year_month(raw_file.name)

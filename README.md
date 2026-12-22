@@ -33,7 +33,7 @@ uv add 'transparencia-sp-fetcher[analysis]' --index https://index.quantilica.com
 
 ### Série antiga (RAR, jun/2012–mar/2023)
 
-O grupo `rar` baixa um RAR v4 por mês (`remuneracao_<Mês>_<AAAA>.rar`, 130 meses). Ler o
+O grupo `remuneracao-rar` (alias `rar`) baixa um RAR v4 por mês (`remuneracao_<Mês>_<AAAA>.rar`, 130 meses). Ler o
 RAR na conversão exige **uma** destas opções:
 
 1. o extra `rar` (`libarchive-c`, wheel puro) **e** a biblioteca `libarchive` do sistema

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from quantilica.core.identifiers import entry_id
+
 from ._catalog_base import DatasetEntry, GroupInfo, static_dataset
 from .client import TransparenciaSpClient
 from .constants import (
@@ -30,32 +32,37 @@ __all__ = [
 
 _HISTORICO_CACHE: list[dict[str, Any]] | None = None
 
+CORRENTE_GROUP = "remuneracao-corrente"
+HISTORICO_GROUP = "remuneracao-historico"
+RAR_GROUP = "remuneracao-rar"
+DOCUMENTACAO_GROUP = "_documentacao"
+
 GROUPS: dict[str, dict[str, Any]] = {
-    "corrente": GroupInfo(
+    CORRENTE_GROUP: GroupInfo(
         name="Remuneração dos Servidores Públicos de SP (Mês Corrente)",
         entries=[
             static_dataset(
-                "corrente",
-                id="remuneracao_corrente",
+                CORRENTE_GROUP,
+                id=CORRENTE_GROUP,
                 name="Remuneração dos Servidores SP - Arquivo Consolidado Corrente",
                 url=DOWNLOAD_CORRENTE_URL,
                 ext="csv",
             )
         ],
     ).to_dict(),
-    "historico": GroupInfo(
+    HISTORICO_GROUP: GroupInfo(
         name="Remuneração dos Servidores SP — Série Histórica Mensal",
         entries=[],
     ).to_dict(),
-    "rar": GroupInfo(
+    RAR_GROUP: GroupInfo(
         name="Remuneração dos Servidores SP — Série Antiga (RAR, jun/2012–mar/2023)",
         entries=[],
     ).to_dict(),
-    "dicionario": GroupInfo(
+    DOCUMENTACAO_GROUP: GroupInfo(
         name="Dicionário de Dados de Remuneração",
         entries=[
             static_dataset(
-                "dicionario",
+                DOCUMENTACAO_GROUP,
                 id="dicionario_remuneracao",
                 name="Dicionário de Dados - Remuneração SP",
                 url=DICIONARIO_URL,
@@ -66,15 +73,19 @@ GROUPS: dict[str, dict[str, Any]] = {
 }
 
 GROUP_ALIASES: dict[str, str] = {
-    "padrao": "corrente",
-    "remuneracao": "corrente",
-    "sp_remuneracao": "corrente",
-    "servidores": "corrente",
-    "folha": "corrente",
-    "serie": "historico",
-    "historico_mensal": "historico",
-    "serie_antiga": "rar",
-    "historico_rar": "rar",
+    "corrente": CORRENTE_GROUP,
+    "historico": HISTORICO_GROUP,
+    "rar": RAR_GROUP,
+    "dicionario": DOCUMENTACAO_GROUP,
+    "padrao": CORRENTE_GROUP,
+    "remuneracao": CORRENTE_GROUP,
+    "sp_remuneracao": CORRENTE_GROUP,
+    "servidores": CORRENTE_GROUP,
+    "folha": CORRENTE_GROUP,
+    "serie": HISTORICO_GROUP,
+    "historico_mensal": HISTORICO_GROUP,
+    "serie_antiga": RAR_GROUP,
+    "historico_rar": RAR_GROUP,
 }
 
 
@@ -88,14 +99,15 @@ def _rar_entries() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     ano, mes = RAR_START
     while (ano, mes) <= RAR_END:
+        token = f"{ano}-{mes:02d}"
         entries.append(
             DatasetEntry(
-                id=f"remuneracao_rar_{ano}_{mes:02d}",
-                base_id="remuneracao_rar",
-                name=f"Remuneração dos Servidores SP — série antiga ({ano}-{mes:02d})",
+                id=entry_id(RAR_GROUP, token),
+                base_id=RAR_GROUP,
+                name=f"Remuneração dos Servidores SP — série antiga ({token})",
                 url=rar_url(ano, mes),
                 ext="rar",
-                group="rar",
+                group=RAR_GROUP,
                 year=ano,
                 month=mes,
             ).to_dict()
@@ -118,12 +130,12 @@ def _historico_entries() -> list[dict[str, Any]]:
             client.close()
         _HISTORICO_CACHE = [
             DatasetEntry(
-                id=f"remuneracao_{item['label'].replace('-', '_')}",
-                base_id="remuneracao",
+                id=entry_id(HISTORICO_GROUP, item["label"]),
+                base_id=HISTORICO_GROUP,
                 name=f"Remuneração dos Servidores SP ({item['label']})",
                 url=item["url"],
                 ext="zip",
-                group="historico",
+                group=HISTORICO_GROUP,
                 year=item["ano"],
                 month=item["mes"],
             ).to_dict()
@@ -136,17 +148,17 @@ def list_datasets(group: str | None = None) -> list[dict[str, Any]]:
     """Lista datasets for a group or all groups."""
     if group is None:
         entries: list[dict[str, Any]] = []
-        entries.extend(GROUPS["corrente"]["entries"])
+        entries.extend(GROUPS[CORRENTE_GROUP]["entries"])
         entries.extend(_rar_entries())
         entries.extend(_historico_entries())
-        entries.extend(GROUPS["dicionario"]["entries"])
+        entries.extend(GROUPS[DOCUMENTACAO_GROUP]["entries"])
         return entries
 
     canon = GROUP_ALIASES.get(group, group)
     if canon not in GROUPS:
         raise ValueError(f"Grupo desconhecido: {group!r}")
-    if canon == "rar":
+    if canon == RAR_GROUP:
         return _rar_entries()
-    if canon == "historico":
+    if canon == HISTORICO_GROUP:
         return list(_historico_entries())
     return list(GROUPS[canon]["entries"])

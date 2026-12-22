@@ -170,8 +170,13 @@ def test_csv_sem_cabecalho_usa_nomes_atuais_e_nao_perde_linha(tmp_path: Path) ->
     res, ds = _convert_zip(tmp_path, "RemuneracaoPensionistas.csv", texto)
     assert res.errors == [], res.errors
     df = pl.read_parquet(next((ds / "ano=2026" / "mes=5").glob("*.parquet")))
-    # nomes do contrato, e não os do cabeçalho de 2025-07
-    assert df.columns[:4] == ["nome_servidor", "cpf", "nome_cargo", "nome_orgao"]
+    # nomes do contrato, e não os do cabeçalho de 2025-07 (cpf ausente nessa era)
+    assert df.columns[:4] == [
+        "nome_servidor",
+        "nome_cargo",
+        "nome_orgao",
+        "grupo_funcional",
+    ]
     assert "remuneracao" not in df.columns and "rendimento_liquido" not in df.columns
     assert all(c.strip() and "duplicated" not in c for c in df.columns)
     assert df.height == 4  # a primeira linha é registro, não cabeçalho
@@ -189,7 +194,12 @@ def test_csv_com_cabecalho_nao_muda(tmp_path: Path) -> None:
     assert res.errors == [], res.errors
     df = pl.read_parquet(next((ds / "ano=2026" / "mes=5").glob("*.parquet")))
     assert df.height == 2
-    assert df.columns[:4] == ["nome_servidor", "cpf", "nome_cargo", "nome_orgao"]
+    assert df.columns[:4] == [
+        "nome_servidor",
+        "nome_cargo",
+        "nome_orgao",
+        "grupo_funcional",
+    ]
     assert df["valor_ferias_13o_salario"].to_list() == [Decimal("0.00")] * 2
     assert df["regime_contratacao"].to_list() == ["BOLSISTA", None]
 
