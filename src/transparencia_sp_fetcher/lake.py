@@ -23,13 +23,12 @@ import unicodedata
 import zipfile
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from functools import cache
-from importlib import resources
 from pathlib import Path, PurePosixPath
 
 try:
     import polars as pl
     from quantilica.analytics.lake import ConvertResult, LakeWriter, output_id
+    from quantilica.analytics.lake_comum import load_packaged_contract, one_line
     from quantilica.analytics.schema import DataContract
     from quantilica.core.lake import (
         SCHEMA_VERSION,
@@ -114,11 +113,12 @@ def _e_auxiliar(path: Path) -> bool:
 
 
 CONTRACTS_PACKAGE = "transparencia_sp_fetcher"
+# Corte, em caracteres, da mensagem de erro de um arquivo no relatório da conversão.
+ERROR_LIMIT = 1200
 CONTRACTS_DIR = "contratos"
 CONTRACT_SUFFIX = ".columns.toml"
 
 
-@cache
 def contrato(dataset_id: str) -> DataContract:
     """Contrato de colunas empacotado de ``dataset_id`` (em cache).
 
@@ -129,16 +129,12 @@ def contrato(dataset_id: str) -> DataContract:
         FileNotFoundError: O dataset não tem contrato empacotado.
         ContratoInvalido: O contrato quebra as regras de um contrato tipado.
     """
-    resource = (
-        resources.files(CONTRACTS_PACKAGE)
-        / CONTRACTS_DIR
-        / f"{dataset_id}{CONTRACT_SUFFIX}"
+    return load_packaged_contract(
+        CONTRACTS_PACKAGE,
+        dataset_id,
+        directory=CONTRACTS_DIR,
+        suffix=CONTRACT_SUFFIX,
     )
-    if not resource.is_file():
-        raise FileNotFoundError(
-            f"sem contrato de colunas empacotado para {dataset_id!r}"
-        )
-    return DataContract.from_toml(resource.read_text(encoding="utf-8"))
 
 
 #: Revisão do que o conversor grava, por dataset: sobe quando a mudança não toca o
@@ -560,17 +556,6 @@ def _member_frame(csv_path: Path) -> pl.LazyFrame | None:
     )
 
 
-def _one_line(exc: BaseException, limit: int = 1200) -> str:
-    """Mensagem de erro em uma linha, para o erro de cast manter coluna e exemplos.
-
-    A mensagem do motor para um cast que falha lista as colunas nas linhas seguintes
-    à primeira; guardar só a primeira esconderia qual coluna quebrou.
-    """
-    partes = [linha.strip() for linha in str(exc).splitlines() if linha.strip()]
-    texto = " ".join(partes) if partes else repr(exc)
-    return texto if len(texto) <= limit else texto[: limit - 1] + "…"
-
-
 def _csv_limpo(lf: pl.LazyFrame, dest: Path) -> bool:
     """Grava ``lf`` (texto aparado) em ``dest`` como CSV ``;`` com aspas só se preciso.
 
@@ -978,7 +963,7 @@ class TransparenciaSpLakeConverter:
                 except Exception as exc:
                     res.errors.append(
                         f"Erro ao converter {label} em {raw_file.name}: "
-                        f"{_one_line(exc)}"
+                        f"{one_line(exc, ERROR_LIMIT)}"
                     )
 
         return res
