@@ -165,7 +165,9 @@ Remuneração líquida média e quantidade de linhas por grupo em abril de 2023,
 ```python
 import polars as pl
 
-rem = pl.scan_parquet("lake/transparencia-sp/remuneracao/**/*.parquet", hive_partitioning=True)
+rem = pl.scan_parquet(
+    "lake/transparencia-sp/remuneracao/**/*.parquet", hive_partitioning=True
+)
 por_grupo = (
     rem.filter((pl.col("ano") == 2023) & (pl.col("mes") == 4))
     .unique()  # descarta linhas inteiramente repetidas
