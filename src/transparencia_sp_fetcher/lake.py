@@ -1095,7 +1095,7 @@ class TransparenciaSpLakeConverter:
         a_converter.sort(key=lambda item: item[1] != _SERIE_HISTORICO)
         historico_em_dia: set[tuple[int, int]] = set()
         for raw_file, serie, period in a_converter:
-            partitions = dict(zip(("ano", "mes"), period, strict=True))
+            partitions: dict[str, int] = {"ano": period[0], "mes": period[1]}
             if serie == _SERIE_RAR and period in historico_em_dia:
                 res.skipped += 1
                 for nome in _apagar_saidas(writer, partitions, raw_file):
