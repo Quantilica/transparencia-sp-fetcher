@@ -287,8 +287,10 @@ def test_rar_via_7zip_converte_ate_parquet(
     assert df.height == 4
     assert "JOÃO DA SILVA" in df["nome_servidor"].to_list()
     assert df["valor_remuneracao_mes_com_abono_e_redutor"][0] == 1400.50
-    listing, *extractions = fake.calls
-    assert listing[1:5] == ["l", "-slt", "-ba", "-sccUTF-8"]
+    # duas listagens: os nomes dos membros e a data deles
+    *listings, e1, e2, e3, e4 = fake.calls
+    extractions = [e1, e2, e3, e4]
+    assert [c[1:5] for c in listings] == [["l", "-slt", "-ba", "-sccUTF-8"]] * 2
     # cada membro é aberto duas vezes: a conferência de "só cabeçalho", que
     # precede a primeira gravação (lista de saídas), e a conversão
     assert [c[-1] for c in extractions] == [CSV_NAME, TXT_NAME] * 2

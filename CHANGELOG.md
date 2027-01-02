@@ -5,6 +5,17 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Corrigido
+
+- **Meses repetidos no lake.** De 2023-04 a 2024-06 a fonte publica o mês na série RAR e no ZIP do histórico, e a conversão gravava os dois; agora vale o histórico, e o RAR só entra se o histórico do mês faltar ou falhar. Nos ZIPs que trazem o consolidado e um arquivo por grupo (2026-05, 2026-06 e 2026-10), vale o consolidado quando a soma das linhas dos grupos é a dele. As saídas repetidas que já estavam no lake são apagadas na conversão, com um aviso para cada uma.
+- **Conteúdo de outro mês.** O RAR de 2018-03 republicado em 2024-09-03 traz a folha de 2017-03. Um contêiner cujo conteúdo é anterior ao mês do nome não é mais gravado: a conversão avisa e usa a versão anterior do arquivo, se houver no bruto. A saída errada que já estava no lake é apagada.
+
+### Alterado
+
+- A revisão do conversor de `remuneracao` sobe para 3: a próxima conversão refaz o dataset inteiro, sem `--force`.
+
 ## [0.5.3] - 2027-01-01
 
 ### Alterado

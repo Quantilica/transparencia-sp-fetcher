@@ -391,7 +391,7 @@ def _revisoes(lake: Path) -> set[bytes | None]:
 
 
 def test_revisao_declarada_so_para_o_dataset_afetado() -> None:
-    assert REVISAO_DO_CONVERSOR == {"remuneracao": 2}
+    assert REVISAO_DO_CONVERSOR == {"remuneracao": 3}
     assert converter.datasets() == ["remuneracao"]
 
 
@@ -419,7 +419,7 @@ def test_lake_sem_revisao_e_reconvertido_inteiro_sem_force(
     r1 = converter.convert(raw, lake)
     assert r1.errors == [], r1.errors
     assert (r1.converted, r1.skipped) == (total, 0)
-    assert _revisoes(lake) == {b"2"}
+    assert _revisoes(lake) == {b"3"}
     assert not check_dataset(lake / SOURCE_ID / "remuneracao")
 
     # estável: a rodada seguinte pula tudo
@@ -428,10 +428,10 @@ def test_lake_sem_revisao_e_reconvertido_inteiro_sem_force(
 
     # revisão maior no futuro reconverte de novo
     with monkeypatch.context() as m:
-        m.setattr(lake_mod, "REVISAO_DO_CONVERSOR", {"remuneracao": 3})
+        m.setattr(lake_mod, "REVISAO_DO_CONVERSOR", {"remuneracao": 4})
         r3 = converter.convert(raw, lake)
     assert (r3.converted, r3.skipped) == (total, 0)
-    assert _revisoes(lake) == {b"3"}
+    assert _revisoes(lake) == {b"4"}
 
 
 def test_reconversao_troca_o_esquema_antigo_pelo_do_contrato(
